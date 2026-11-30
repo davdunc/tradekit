@@ -123,15 +123,25 @@ def cli(verbose: bool):
 @click.option("--min-gap", type=float, default=None, help="Override minimum gap %.")
 @click.option("--min-volume", type=int, default=None, help="Override minimum avg daily volume.")
 @click.option("--max-price", type=float, default=None, help="Override maximum price.")
+@click.option(
+    "--min-rvol",
+    type=float,
+    default=None,
+    help="In-play gate: drop names under this time-of-day RVOL (Massive minute bars), rank by RVOL then gap.",
+)
 @source_option
 def scan(
     preset: str,
     min_gap: float | None,
     min_volume: int | None,
     max_price: float | None,
+    min_rvol: float | None,
     source: str | None,
 ):
-    """Run the pre-market stock scanner."""
+    """Run the pre-market stock scanner.
+
+    With --min-rvol, volume comes first: a gap on normal volume is not in play.
+    """
     from tradekit.reports.terminal import print_scan_results
     from tradekit.screener.premarket import scan_premarket
 
@@ -148,11 +158,89 @@ def scan(
 
     console.print("[bold]Running pre-market scan...[/bold]")
     df = scan_premarket(settings=settings, preset=preset, provider=provider)
+    if min_rvol is not None:
+        from tradekit.data.massive_rest import MassiveError, MassiveREST
+        from tradekit.screener.rvol_gate import apply_rvol_gate
+
+        try:
+            client = MassiveREST()
+        except MassiveError as exc:
+            raise click.ClickException(f"--min-rvol needs Massive minute bars: {exc}") from exc
+        df = apply_rvol_gate(df, client, now_et(), min_rvol)
     print_scan_results(df)
 
     if not df.empty:
         tickers = df["ticker"].tolist()
         console.print(f"\n[dim]Tickers: {', '.join(tickers)}[/dim]")
+
+
+@cli.command()
+@click.argument("tickers", nargs=-1, required=True)
+@click.option("--at", "at_time", default=None, help="Cutoff time HH:MM ET (default: now).")
+@click.option(
+    "--date", "on_date", type=click.DateTime(["%Y-%m-%d"]), default=None, help="Session date (default: today ET)."
+)
+@click.option("--lookback", type=int, default=20, show_default=True, help="Prior full sessions in the baseline.")
+@click.option("--min", "min_rvol", type=float, default=2.0, show_default=True, help="In-play threshold.")
+@click.option("--gate", is_flag=True, help="Exit 1 if any ticker is under --min or unavailable.")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def rvol(tickers, at_time, on_date, lookback, min_rvol, gate, as_json):
+    """Time-of-day RVOL: volume from 04:00 ET to now vs the same window over prior sessions.
+
+    Half-days (the July 3, post-Thanksgiving and Christmas Eve early closes) are left out of the
+    baseline. In-play is volume first, then the gap, then the catalyst.
+    """
+    import datetime as dt
+    import json
+
+    from tradekit.analysis.rvol import RvolError
+    from tradekit.data.massive_rest import MassiveError, MassiveREST
+    from tradekit.screener.rvol_gate import fetch_rvol
+
+    now = now_et()
+    day = on_date.date() if on_date else now.date()
+    if at_time:
+        try:
+            hh, mm = (int(x) for x in at_time.split(":"))
+            cutoff = dt.time(hh, mm)
+        except ValueError as exc:
+            raise click.BadParameter(f"{at_time!r} is not HH:MM", param_hint="--at") from exc
+    else:
+        cutoff = now.time().replace(second=0, microsecond=0)
+    as_of = dt.datetime.combine(day, cutoff, tzinfo=ET)
+
+    try:
+        client = MassiveREST()
+    except MassiveError as exc:
+        raise click.ClickException(f"Massive unavailable: {exc}") from exc
+
+    rows, failed = [], False
+    for t in (x.upper() for x in tickers):
+        try:
+            r = fetch_rvol(client, t, as_of, lookback)
+            ok = r.rvol >= min_rvol
+            rows.append({**r.to_dict(), "pass": ok})
+        except (RvolError, MassiveError) as exc:
+            ok = False
+            rows.append({"ticker": t, "error": str(exc), "pass": False})
+        failed |= not ok
+
+    if as_json:
+        click.echo(json.dumps({"as_of": as_of.isoformat(), "min_rvol": min_rvol, "results": rows}, indent=2))
+    else:
+        click.echo(f"RVOL to {as_of:%Y-%m-%d %H:%M} ET vs {lookback} prior full sessions · gate {min_rvol:.1f}")
+        for r in rows:
+            if "error" in r:
+                click.echo(f"  {r['ticker']:<6} UNAVAILABLE ({r['error']})")
+                continue
+            mark = "PASS" if r["pass"] else "FAIL"
+            note = f" · skipped half-days {', '.join(r['half_days_skipped'])}" if r["half_days_skipped"] else ""
+            click.echo(
+                f"  {r['ticker']:<6} {r['rvol']:5.2f}  {mark}  vol {r['volume']:,.0f} / base {r['baseline']:,.0f}"
+                f" ({r['sessions']} sessions){note}"
+            )
+    if gate and failed:
+        sys.exit(1)
 
 
 @cli.command()
