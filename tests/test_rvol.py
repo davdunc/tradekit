@@ -112,3 +112,9 @@ def test_gate_drops_low_rvol_and_unknowns_and_ranks_by_rvol_then_gap():
     out = apply_rvol_gate(df, client, AS_OF, min_rvol=2.0)
     assert out["ticker"].tolist() == ["HOTTER", "HOT"]
     assert out["rvol"].tolist() == pytest.approx([4.0, 2.5])
+
+
+def test_gate_works_without_a_gap_column():
+    df = pd.DataFrame([{"ticker": "HOT"}, {"ticker": "HOTTER"}])
+    out = apply_rvol_gate(df, FakeClient({"HOT": 1000.0, "HOTTER": 1600.0}), AS_OF, min_rvol=2.0)
+    assert out["ticker"].tolist() == ["HOTTER", "HOT"]

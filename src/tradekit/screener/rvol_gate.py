@@ -49,7 +49,8 @@ def apply_rvol_gate(
     dropped = len(out) - len(kept)
     if dropped:
         logger.info("RVOL gate %.1f dropped %d of %d candidates", min_rvol, dropped, len(out))
-    gap = pd.to_numeric(kept.get("gap_pct"), errors="coerce").abs()
+    # Watchlist frames have no gap column: rank by RVOL alone there.
+    gap = pd.to_numeric(kept["gap_pct"], errors="coerce").abs() if "gap_pct" in kept.columns else 0.0
     return (
         kept.assign(_gap=gap).sort_values(["rvol", "_gap"], ascending=False).drop(columns="_gap").reset_index(drop=True)
     )
