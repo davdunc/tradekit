@@ -49,6 +49,9 @@ def print_scan_results(df: pd.DataFrame, title: str = "Pre-Market Scanner"):
     table.add_column("PreMkt Vol", justify="right", width=10)
     table.add_column("Avg Vol", justify="right", width=10)
     table.add_column("Float", justify="right", width=10)
+    has_rvol = "rvol" in df.columns
+    if has_rvol:
+        table.add_column("RVOL", justify="right", width=6)
 
     for i, row in df.iterrows():
         gap_pct = row.get("gap_pct")
@@ -63,7 +66,7 @@ def print_scan_results(df: pd.DataFrame, title: str = "Pre-Market Scanner"):
         name = str(row.get("name", ""))[:20]
         float_shares = row.get("float_shares", 0)
 
-        table.add_row(
+        cells = [
             str(int(i) + 1),
             str(row.get("ticker", "")),
             name,
@@ -72,7 +75,10 @@ def print_scan_results(df: pd.DataFrame, title: str = "Pre-Market Scanner"):
             _format_volume(row.get("pre_volume", 0)),
             _format_volume(row.get("avg_volume", 0)),
             _format_volume(float_shares),
-        )
+        ]
+        if has_rvol:
+            cells.append(f"{row['rvol']:.2f}")
+        table.add_row(*cells)
 
     console.print(table)
 

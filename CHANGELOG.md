@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-11-30
+
 ### Added
+
+- **`tradekit rvol TICKERS...`: time-of-day relative volume, the in-play gate.** It compares
+  today's volume from 04:00 ET to the cutoff (`--at HH:MM`, default now) with the mean of the
+  same window over the last `--lookback` full sessions (default 20), from Massive minute bars.
+  - Volume first, then the gap, then the catalyst (operator rule, 2026-11-30). A gap on normal
+    volume invites painted prints and stop runs; it isn't in play.
+  - Half-days are left out of the baseline: the NYSE 13:00 ET early closes on July 3, the day
+    after Thanksgiving and Christmas Eve (Monday to Thursday only). A minute-bar heuristic can't
+    find them, because extended hours still run to 17:00 ET.
+  - `--min` (default 2.0) marks PASS or FAIL; `--gate` exits 1 if any ticker fails or is
+    unavailable; `--json` for scripts. Fewer than 5 prior sessions is an error, not a number.
+- **`tradekit scan --min-rvol X`** applies the same gate to scan candidates: it adds an RVOL
+  column, drops names under `X` (and names whose RVOL is unavailable), and ranks the rest by
+  RVOL, then by gap.
+- `analysis/rvol.py` is pure computation over a minute-bar DataFrame; the fetch lives in
+  `screener/rvol_gate.py`.
 
 - **The DAS depth source works: `tradekit depth record --source das` (and `auto`)** (#9). It runs
   on the DAS machine, where DAS binds loopback.
@@ -470,7 +488,8 @@ standalone package designed to integrate with Daniel Miessler's
 
 [lifeos]: https://github.com/danielmiessler/LifeOS
 [smb]: https://www.smbtraining.com/
-[Unreleased]: https://github.com/davdunc/tradekit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/davdunc/tradekit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/davdunc/tradekit/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/davdunc/tradekit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/davdunc/tradekit/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/davdunc/tradekit/releases/tag/v0.4.1

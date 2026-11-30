@@ -22,7 +22,7 @@
 # building — a Version here with no matching tag produces an unbuildable spec.
 
 Name:           tradekit-cli
-Version:        0.6.0
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        Pre-market screening, technical analysis, and trade setup evaluation
 
@@ -75,7 +75,7 @@ scoring, and bull/bear LLM-driven debate setups. It integrates with LifeOS
 and S3-compatible flat-file market data backends.
 
 Commands: analyze, cards, comps, debate, depth, earnings, gameplan, gex, groups, init,
-levels, morning, news, overnight, publish-review, regime, report, rs, sandwich,
+levels, morning, news, overnight, publish-review, regime, report, rs, rvol, sandwich,
 scan, second-day, size, watchlist, weekly-review.
 
 On-disk paths follow the XDG Base Directory specification — data under
@@ -148,6 +148,10 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} \
 
 
 %changelog
+* Mon Nov 30 2026 David Duncan <davdunc@davidduncan.org> - 0.7.0-1
+- Release 0.7.0: tradekit rvol (time-of-day RVOL, half-days out of the
+  baseline) and scan --min-rvol, the in-play gate; DAS depth source.
+
 * Sun Nov 22 2026 David Duncan <davdunc@davidduncan.org> - 0.6.0-1
 - Release 0.6.0: gex on Massive's options snapshot and earnings on IB Gateway
   (CBOE blocks automated access); MassiveProvider on Massive's REST API.
