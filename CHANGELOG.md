@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`MASSIVE_S3_ENDPOINT` was silently ignored.** It's now a deprecated alias of
+  `BACKTEST_ENDPOINT`, like the access and secret keys. Before, the field's default
+  (`https://files.massive.com`) hid it, so a different endpoint set under the old name was
+  never used. `BACKTEST_ENDPOINT` still wins when both are set.
+- **Deprecated variable names log at WARN level.** An old name (`POLYGON_API_KEY`,
+  `MASSIVE_S3_*`, `PAI_DIR`) still works. It now prints one `[WARN] <name> is deprecated: ...`
+  line to stderr per process, instead of a bare message with no level. Programmatic callers
+  still get a `DeprecationWarning`.
+
 ## [0.7.0] — 2026-11-30
 
 ### Added

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sys
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,32 @@ def _project_root() -> Path:
 PROJECT_ROOT = _project_root()
 
 
+#: Deprecation notices go to stderr as ``[WARN] ...`` whether or not the caller configured
+#: logging: settings are often built before the CLI's ``basicConfig``, where Python's fallback
+#: handler would print the bare message with no level. Not propagated, so never printed twice.
+class _StderrHandler(logging.StreamHandler):
+    """Writes to the current ``sys.stderr``, not the one that existed at import."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stderr
+        super().emit(record)
+
+
+_deprecation_log = logging.getLogger("tradekit.deprecation")
+if not _deprecation_log.handlers:
+    _handler = _StderrHandler()
+    _handler.setFormatter(logging.Formatter("[WARN] %(message)s"))
+    _deprecation_log.addHandler(_handler)
+    _deprecation_log.setLevel(logging.WARNING)
+    _deprecation_log.propagate = False
+
+
+def warn_deprecated(message: str) -> None:
+    """A deprecated name still works; say so at WARN level, and as a DeprecationWarning for code."""
+    warnings.warn(message, DeprecationWarning, stacklevel=3)
+    _deprecation_log.warning(message)
+
+
 #: LifeOS (formerly PAI, Personal AI Infrastructure) renamed PAI_DIR to LIFEOS_DIR (#5). The two
 #: don't mean the same directory: PAI_DIR was the Claude home holding the shared .env, while
 #: LIFEOS_DIR is LifeOS's data and tools directory (default ~/.claude/LIFEOS). LifeOS keeps its
@@ -55,8 +82,7 @@ def legacy_pai_dir() -> Path | None:
             f"{LEGACY_PAI_DIR} is deprecated: PAI is now LifeOS, which keeps the shared .env at "
             f"~/.claude/.env. Move any keys there and unset {LEGACY_PAI_DIR}."
         )
-        warnings.warn(message, DeprecationWarning, stacklevel=2)
-        logging.getLogger(__name__).warning(message)
+        warn_deprecated(message)
     return Path(os.path.expandvars(raw)).expanduser()
 
 
@@ -129,6 +155,7 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "massive_api_key": ("POLYGON_API_KEY",),  # Polygon is Massive's old name
     "backtest_access_key": ("MASSIVE_S3_ACCESS_KEY",),
     "backtest_secret_key": ("MASSIVE_S3_SECRET_KEY",),
+    "backtest_endpoint": ("MASSIVE_S3_ENDPOINT",),
 }
 
 _warned_aliases: set[str] = set()
@@ -170,7 +197,7 @@ class DataSettings(BaseSettings):
     yahoo_cache_ttl_minutes: int = 5
     finviz_cache_ttl_minutes: int = 10
     cache_dir: Path = Field(default_factory=_default_cache_dir)
-    # Massive S3 flat files. MASSIVE_S3_ACCESS_KEY / MASSIVE_S3_SECRET_KEY are aliases (ENV_ALIASES).
+    # Massive S3 flat files. MASSIVE_S3_ACCESS_KEY / _SECRET_KEY / _ENDPOINT are aliases (ENV_ALIASES).
     backtest_access_key: str = ""
     backtest_secret_key: str = ""
     backtest_bucket: str = "flatfiles"
@@ -209,9 +236,13 @@ class DataSettings(BaseSettings):
 
     @model_validator(mode="after")
     def _fill_from_deprecated_aliases(self):
-        """Fill an empty field from its old variable name (ENV_ALIASES), warning once per name."""
+        """Fill a field its own variable left unset from its old name (ENV_ALIASES), warning once per name.
+
+        A field with a default (``backtest_endpoint``) counts as unset unless its own variable set
+        it, so a deprecated name still overrides the default instead of being silently ignored.
+        """
         for field, aliases in ENV_ALIASES.items():
-            if getattr(self, field):
+            if getattr(self, field) and field in self.model_fields_set:
                 continue
             for alias in aliases:
                 value = env_value(alias)
@@ -221,8 +252,7 @@ class DataSettings(BaseSettings):
                 if alias not in _warned_aliases:
                     _warned_aliases.add(alias)
                     message = f"{alias} is deprecated: rename it to {env_var(field)} in .env"
-                    warnings.warn(message, DeprecationWarning, stacklevel=2)
-                    logger.warning(message)
+                    warn_deprecated(message)
                 break
         return self
 
