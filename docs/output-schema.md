@@ -162,6 +162,7 @@ JSON for data.
 | Group rotation        | `$XDG_DATA_HOME/tradekit/groups_<YYYY-MM-DD>.json`            | pretty JSON object |
 | Debate transcript     | `$XDG_DATA_HOME/tradekit/debates/<TICKER>_<TS>.json`          | pretty JSON object |
 | Weekly review         | `~/.claude/MEMORY/WORK/<YYYYMMDD>_weekly-review/REVIEW.md`    | markdown           |
+| 52-week-high scan     | stdout only (`tradekit scan --near-high PCT --json`)          | pretty JSON object |
 
 ---
 
@@ -331,3 +332,47 @@ Money fields are in the caller's currency units. Volatilities are annualized dec
 - `ex_dividend_date` null with `dividend_checked` true means the broker reports no scheduled
   dividend. `dividend_in_hold` is true when `as_of < ex_dividend_date <= hold_end`.
 - `dividend_owed` is set only when the ex-date is inside the hold and `shares` was given.
+
+## 52-week-high scan
+
+Every stock (funds excluded) within `within_pct` % of its 52-week high, closest to the high
+first. The data comes from one Finviz Elite export (#69).
+
+**Written by:** `tradekit scan --near-high PCT --json` (stdout only; never stored)
+
+```json
+{
+  "within_pct": 5.0,
+  "min_price": 2.0,
+  "max_price": null,
+  "min_avg_volume": 500000,
+  "count": 141,
+  "results": [
+    {
+      "ticker": "PTC",
+      "name": "PTC Inc",
+      "sector": "Technology",
+      "industry": "Software - Application",
+      "price": 196.18,
+      "change_pct": -0.34,
+      "off_high_pct": -0.49,
+      "market_cap_m": 21388.66,
+      "avg_volume": 1234000,
+      "rvol": 0.77
+    }
+  ],
+  "source": "finviz elite"
+}
+```
+
+- `off_high_pct` is the percentage distance from the 52-week high: always `<= 0`, and `0` means
+  at the high. `results` is sorted by it, highest first. Rows without a value are dropped,
+  never reported as 0.
+- `change_pct` is today's change in percent (`-0.34` = −0.34%), not a fraction.
+- `avg_volume` is in **shares**. The export reports thousands, and tradekit converts them.
+  `market_cap_m` stays in **millions**, as exported.
+- `min_price` and `min_avg_volume` are the floors applied. `min_avg_volume` is `--min-volume`
+  when given, otherwise the screener's `min_avg_volume`. `max_price` is null unless
+  `--max-price` was given.
+- `count` equals `len(results)`. An empty `results` means no stock qualified. A Finviz failure
+  or a missing `FINVIZ_AUTH_TOKEN` exits non-zero instead and emits no JSON.

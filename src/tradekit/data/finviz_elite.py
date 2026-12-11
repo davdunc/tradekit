@@ -201,6 +201,12 @@ class FinvizEliteProvider:
         "beta": 48,
         "atr": 49,
         "vol_week": 50,
+        # Distance from each high/low, as a percentage ("-0.49%" = 0.49% below the high).
+        # 55 is the 50-day high, not the 52-week one: guessing it is the #69 mistake.
+        "high_50d": 55,
+        "low_50d": 56,
+        "high_52w": 57,
+        "low_52w": 58,
         "rsi": 59,
         "change_open": 60,
         "gap": 61,
@@ -287,6 +293,20 @@ class FinvizEliteProvider:
         "change_open",
         "gap",
         "avg_vol",
+    ]
+
+    # Columns for the 52-week-high screen (scan --near-high).
+    NEAR_HIGH_COLS = [
+        "ticker",
+        "company",
+        "sector",
+        "industry",
+        "market_cap",
+        "price",
+        "change",
+        "high_52w",
+        "avg_vol",
+        "rvol",
     ]
 
     # Price over $1 — the broadest net that still drops sub-dollar noise; narrower screens
@@ -377,6 +397,15 @@ class FinvizEliteProvider:
 
     # ----- DataProvider Protocol implementations -----
 
+    def get_near_high_universe(self, within_pct: float, refresh: bool = False) -> pd.DataFrame:
+        """Stocks (funds excluded) over $1 within ``within_pct`` of their 52-week high: one export.
+
+        Finviz filters to the smallest band that covers ``within_pct`` (``near_high_band``);
+        ``near_52w_high`` then makes the exact cut locally. Cached like ``get_universe``.
+        """
+        filters = f"ta_highlow52w_{near_high_band(within_pct)},ind_stocksonly,sh_price_o1"
+        return self.get_universe(filters=filters, cols=self.NEAR_HIGH_COLS, refresh=refresh)
+
     def get_quote(self, ticker: str) -> dict:
         """Single-ticker live quote + AH (DataProvider Protocol method)."""
         df = self.get_quotes([ticker])
@@ -436,6 +465,17 @@ class FinvizEliteProvider:
 
 
 # ----- local screens over a get_universe() frame -----
+
+#: Finviz's server-side "0-N% below High" options for ``ta_highlow52w``, narrowest first.
+NEAR_HIGH_BANDS: tuple[tuple[float, str], ...] = ((3.0, "b0to3h"), (5.0, "b0to5h"), (10.0, "b0to10h"))
+NEAR_HIGH_MAX_PCT = NEAR_HIGH_BANDS[-1][0]
+
+
+def near_high_band(within_pct: float) -> str:
+    """The narrowest Finviz band containing every stock within ``within_pct`` of its high."""
+    if not 0 < within_pct <= NEAR_HIGH_MAX_PCT:
+        raise ValueError(f"within_pct must be in (0, {NEAR_HIGH_MAX_PCT:g}], got {within_pct}")
+    return next(code for limit, code in NEAR_HIGH_BANDS if within_pct <= limit)
 
 
 def _numeric(series: pd.Series) -> pd.Series:
@@ -532,6 +572,35 @@ def unusual_volume(
 def most_active(universe: pd.DataFrame, min_price: float = 5.0, limit: int | None = 50) -> pd.DataFrame:
     """Highest share volume."""
     return screen_universe(universe, min_price=min_price, sort_by="Volume", limit=limit)
+
+
+def near_52w_high(
+    universe: pd.DataFrame,
+    within_pct: float,
+    *,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    min_avg_volume: float | None = None,
+    limit: int | None = None,
+) -> pd.DataFrame:
+    """Rows within ``within_pct`` % of their 52-week high, closest to the high first.
+
+    The exact cut for a Finviz band filter, which is coarser (0-3, 0-5, 0-10%). A row without a
+    ``52-Week High`` value is dropped, never read as "at the high".
+    """
+    if "52-Week High" not in universe.columns:
+        raise KeyError("universe has no '52-Week High' column; fetch it with get_near_high_universe")
+    df = universe.copy()
+    df["52-Week High"] = _numeric(df["52-Week High"])
+    df = df[df["52-Week High"] >= -within_pct]
+    return screen_universe(
+        df,
+        min_price=min_price,
+        max_price=max_price,
+        min_avg_volume=min_avg_volume,
+        sort_by="52-Week High",
+        limit=limit,
+    )
 
 
 def diff_groups(

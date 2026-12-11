@@ -129,6 +129,15 @@ def cli(verbose: bool):
     default=None,
     help="In-play gate: drop names under this time-of-day RVOL (Massive minute bars), rank by RVOL then gap.",
 )
+@click.option(
+    "--near-high",
+    "near_high",
+    type=click.FloatRange(0, 10, min_open=True),
+    default=None,
+    metavar="PCT",
+    help="Instead of gappers: every stock within PCT% (max 10) of its 52-week high. Needs Finviz Elite.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON (with --near-high).")
 @source_option
 def scan(
     preset: str,
@@ -136,12 +145,23 @@ def scan(
     min_volume: int | None,
     max_price: float | None,
     min_rvol: float | None,
+    near_high: float | None,
+    as_json: bool,
     source: str | None,
 ):
     """Run the pre-market stock scanner.
 
     With --min-rvol, volume comes first: a gap on normal volume is not in play.
+
+    With --near-high PCT it lists every stock within PCT% of its 52-week high instead,
+    closest first, from one Finviz Elite export.
     """
+    if near_high is not None:
+        _scan_near_high(near_high, min_gap, min_volume, max_price, min_rvol, as_json)
+        return
+    if as_json:
+        raise click.UsageError("--json is only available with --near-high")
+
     from tradekit.reports.terminal import print_scan_results
     from tradekit.screener.premarket import scan_premarket
 
@@ -172,6 +192,54 @@ def scan(
     if not df.empty:
         tickers = df["ticker"].tolist()
         console.print(f"\n[dim]Tickers: {', '.join(tickers)}[/dim]")
+
+
+def _scan_near_high(
+    within_pct: float,
+    min_gap: float | None,
+    min_volume: int | None,
+    max_price: float | None,
+    min_rvol: float | None,
+    as_json: bool,
+) -> None:
+    """``scan --near-high``: stocks within ``within_pct`` % of their 52-week high (#69)."""
+    import json
+
+    from tradekit.screener.premarket import NearHighUnavailable, scan_near_high
+
+    if min_gap is not None:
+        raise click.UsageError("--min-gap is a gap-scan filter; it doesn't apply with --near-high")
+    if min_rvol is not None:
+        raise click.UsageError("--min-rvol is a gap-scan gate; it doesn't apply with --near-high")
+    screener = get_settings().screener
+    # --max-price only when given: the gap scan's default cap would silently drop the large caps.
+    min_avg_volume = min_volume if min_volume is not None else screener.min_avg_volume
+    try:
+        df = scan_near_high(
+            within_pct, min_price=screener.min_price, max_price=max_price, min_avg_volume=min_avg_volume
+        )
+    except NearHighUnavailable as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        records = json.loads(df.to_json(orient="records"))
+        payload = {
+            "within_pct": within_pct,
+            "min_price": screener.min_price,
+            "max_price": max_price,
+            "min_avg_volume": min_avg_volume,
+            "count": len(records),
+            "results": records,
+            "source": "finviz elite",
+        }
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    from tradekit.reports.terminal import print_near_high_results
+
+    print_near_high_results(df, within_pct)
+    if not df.empty:
+        console.print(f"\n[dim]Tickers: {', '.join(df['ticker'].tolist())}[/dim]")
 
 
 @cli.command()
