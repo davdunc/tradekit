@@ -22,7 +22,7 @@
 # building — a Version here with no matching tag produces an unbuildable spec.
 
 Name:           tradekit-cli
-Version:        0.7.0
+Version:        0.7.1
 Release:        1%{?dist}
 Summary:        Pre-market screening, technical analysis, and trade setup evaluation
 
@@ -148,6 +148,11 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} \
 
 
 %changelog
+* Mon Dec 14 2026 David Duncan <davdunc@davidduncan.org> - 0.7.1-1
+- Release 0.7.1: date Massive daily bars by trading session again. Since
+  2026-12-07 they are stamped 21:00 ET the evening before, which gave regime
+  the wrong breadth session and added empty Sundays to the RVOL baseline.
+
 * Mon Nov 30 2026 David Duncan <davdunc@davidduncan.org> - 0.7.0-1
 - Release 0.7.0: tradekit rvol (time-of-day RVOL, half-days out of the
   baseline) and scan --min-rvol, the in-play gate; DAS depth source.

@@ -54,6 +54,18 @@ def test_counts_only_the_window_before_the_cutoff():
     assert r.volume == 200 and r.baseline == 200 and r.rvol == pytest.approx(1.0)
 
 
+def test_sunday_overnight_bars_are_not_a_session():
+    """Since 2026-12-07 Massive returns overnight trading, so Sundays have bars from 21:00 ET."""
+    today = dt.date(2026, 12, 14)
+    half_day = dt.date(2026, 11, 27)
+    regular = _bars({**{d: 400.0 for d in _sessions(today, 12) if d != half_day}, today: 800.0})
+    overnight = _bars({dt.date(2026, 12, 6): 50.0, dt.date(2026, 12, 13): 50.0}, times=("21:00", "23:59"))
+    as_of = dt.datetime(2026, 12, 14, 8, 30, tzinfo=NY)
+    r = time_of_day_rvol(pd.concat([regular, overnight]).sort_index(), as_of, ticker="X")
+    assert r == time_of_day_rvol(regular, as_of, ticker="X")
+    assert r.rvol == pytest.approx(2.0)
+
+
 def test_half_day_is_left_out_of_the_baseline():
     prior = {d: 400.0 for d in _sessions(TODAY, 20)}
     prior[dt.date(2026, 11, 27)] = 40.0  # thin post-Thanksgiving half-day would drag the baseline down

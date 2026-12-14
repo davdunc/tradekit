@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-14
+
+### Fixed
+
+- **Massive daily bars were dated one day early since 2026-12-07.** Massive now starts a session with
+  overnight trading, so a daily bar is stamped 21:00 ET the evening before instead of 00:00 ET.
+  Dates are now taken from the trading session, for both kinds of stamp. This affected:
+  - `regime`: breadth came from the session before the last one, and on Tuesdays from a Sunday,
+    which has no data. Assessments stored since 2026-12-07 used the wrong session; rerun them.
+  - Average volume in quotes: today's partial session was counted as a completed one.
+  - Daily price history: every bar's date.
+- **RVOL was too high since 2026-12-07.** Sunday-evening overnight bars counted as a session with no
+  volume, which lowered the baseline: about 5% too high for each Sunday in a 20-session lookback.
+- `gex` measures time to expiry from the same clock as the rest of the command. Two tests used a real
+  clock by accident and began failing when their option expired on 2026-12-04.
+
+### Added
+
+- `tradekit profile TICKER`: the prior session's volume profile (#74, merged without an entry here).
+
 ## [0.7.0] — 2026-11-30
 
 ### Added

@@ -11,8 +11,9 @@ access is protected deliberately:
 - a 403 is recorded to the api-errors log and raised, never retried (403 = not entitled, or a bad key);
 - 429 and 5xx are raised too. Callers decide; nothing here loops against the feed.
 
-Daily-bar timestamps (``t``) are epoch ms at **00:00 America/New_York**. Converting them in UTC or
-naive local time can mislabel the session, so dates are taken in New York time.
+A bar's timestamp (``t``) is epoch ms at the **start** of the bar. For daily bars that was 00:00 New York
+time until the 2026-12-04 session. Since 2026-12-07 the session opens with overnight trading at
+**21:00 the evening before**, so the New York date of ``t`` is the previous day. Use ``session_start``.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ from tradekit.data.finviz_http import RateLimiter, redact
 
 NY = ZoneInfo("America/New_York")
 logger = logging.getLogger(__name__)
+#: A session's overnight trading opens this long before its own midnight (21:00 ET), since 2026-12-07.
+OVERNIGHT_LEAD = pd.Timedelta(hours=3)
 #: Cash-index options are requested under Massive's ``I:`` prefix: the bare root returns no greeks.
 INDEX_UNDERLYINGS = {"SPX", "NDX", "RUT", "VIX", "XSP", "DJX"}
 
@@ -46,6 +49,15 @@ def redact_key(url: str) -> str:
     import re
 
     return re.sub(r"(apiKey=)[^&]+", r"\1***", redact(url))
+
+
+def session_start(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """Midnight of the trading session each New York timestamp belongs to.
+
+    21:00-23:59 ET is the next session's overnight trading: Sunday 21:00 belongs to Monday. Nothing
+    trades from 20:00 to 21:00, so bars from before overnight trading keep their own date.
+    """
+    return (index + OVERNIGHT_LEAD).normalize()
 
 
 class MassiveREST:
@@ -101,7 +113,7 @@ class MassiveREST:
         df = pd.DataFrame(rows)
         if df.empty:
             return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
-        df["date"] = pd.to_datetime(df["t"], unit="ms", utc=True).dt.tz_convert(NY).dt.date
+        df["date"] = session_start(pd.DatetimeIndex(pd.to_datetime(df["t"], unit="ms", utc=True)).tz_convert(NY)).date
         return df.rename(columns={"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"})[
             ["date", "open", "high", "low", "close", "volume"]
         ]
@@ -112,7 +124,9 @@ class MassiveREST:
         """OHLCV bars, indexed by New York time, following ``next_url`` (minute bars over long ranges page).
 
         ``timespan`` is Massive's: ``minute``, ``hour``, ``day``, ``week`` or ``month``. Bars include
-        extended hours. Empty frame (same columns) when there are none.
+        extended hours and, since 2026-12-07, overnight trading from 21:00 the evening before. Minute
+        and hour bars keep their real time; longer bars are indexed at midnight of their (first)
+        session. Empty frame (same columns) when there are none.
         """
         page = self._get(
             f"/v2/aggs/ticker/{ticker.upper()}/range/{multiplier}/{timespan}/{start}/{end}",
@@ -131,6 +145,8 @@ class MassiveREST:
             return pd.DataFrame(columns=columns, index=pd.DatetimeIndex([], tz=NY, name="date"))
         df = pd.DataFrame(rows).rename(columns={"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"})
         df.index = pd.DatetimeIndex(pd.to_datetime(df["t"], unit="ms", utc=True).dt.tz_convert(NY), name="date")
+        if timespan not in ("minute", "hour"):
+            df.index = session_start(df.index)
         return df[columns]
 
     def stock_snapshot(self, ticker: str) -> dict:

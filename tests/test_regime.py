@@ -278,6 +278,57 @@ def test_daily_bar_dates_are_new_york_sessions(monkeypatch):
     assert df["date"].iloc[0] == dt.date(2026, 10, 5)
 
 
+#: SPY-style daily stamps as returned live on 2026-12-14: 00:00 ET through 12-04, then 21:00 ET the evening before.
+LIVE_DAILY_STAMPS = {
+    1796274000000: dt.date(2026, 12, 3),
+    1796360400000: dt.date(2026, 12, 4),
+    1796608800000: dt.date(2026, 12, 7),
+    1796954400000: dt.date(2026, 12, 11),
+}
+
+
+def test_daily_bar_dates_survive_the_overnight_session_stamp(monkeypatch):
+    from tradekit.data.massive_rest import MassiveREST
+
+    rows = [{"t": t, "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10} for t in LIVE_DAILY_STAMPS]
+    monkeypatch.setattr(requests, "get", lambda url, **k: _resp(200, {"results": rows}))
+    client = MassiveREST(api_key="k", limiter=_Lim())
+    want = list(LIVE_DAILY_STAMPS.values())
+    assert list(client.daily_bars("SPY", want[0], want[-1])["date"]) == want
+    index = client.aggs("SPY", 1, "day", want[0], want[-1]).index
+    assert list(index.date) == want and {t.hour for t in index} == {0}
+    assert str(index.tz) == "America/New_York" and index.name == "date"
+
+
+def test_intraday_bars_keep_their_real_time(monkeypatch):
+    from tradekit.data.massive_rest import MassiveREST
+
+    rows = [{"t": 1796608800000, "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10}]
+    monkeypatch.setattr(requests, "get", lambda url, **k: _resp(200, {"results": rows}))
+    day = dt.date(2026, 12, 7)
+    for timespan in ("minute", "hour"):
+        index = MassiveREST(api_key="k", limiter=_Lim()).aggs("SPY", 1, timespan, day, day).index
+        assert index[0].isoformat() == "2026-12-06T21:00:00-05:00"
+
+
+def test_fetch_inputs_reads_breadth_for_the_last_session(monkeypatch, cfg):
+    """On Tuesday 12-08 the last bar is Monday's, stamped Sunday 21:00. Breadth must be Monday's."""
+    from tradekit.data.massive_rest import MassiveREST
+    from tradekit.regime.sources import fetch_inputs
+
+    urls = []
+
+    def get(url, **k):
+        urls.append(url)
+        row = {"T": "SPY", "o": 1, "c": 2, "v": 3} if "grouped" in url else {"t": 1796608800000, "o": 1, "c": 2, "v": 3}
+        return _resp(200, {"results": [{"h": 2, "l": 0.5, **row}]})
+
+    monkeypatch.setattr(requests, "get", get)
+    out = fetch_inputs(dt.date(2026, 12, 8), cfg, MassiveREST(api_key="k", limiter=_Lim()))
+    assert out["grouped_date"] == dt.date(2026, 12, 7)
+    assert urls[-1].endswith("/2026-12-07")
+
+
 def test_fetch_inputs_uses_three_requests(monkeypatch, cfg):
     from tradekit.data.massive_rest import MassiveREST
     from tradekit.regime.sources import fetch_inputs

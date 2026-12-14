@@ -21,6 +21,8 @@ import pandas as pd
 
 #: Extended hours open at 04:00 ET; volume is counted from there.
 SESSION_START = dt.time(4, 0)
+#: Overnight trading from 21:00 ET belongs to the next session (Massive bars include it since 2026-12-07).
+OVERNIGHT_LEAD = pd.Timedelta(hours=3)
 #: Fewer prior sessions than this and the baseline is noise.
 MIN_SESSIONS = 5
 
@@ -82,7 +84,8 @@ def cumulative_by_session(bars: pd.DataFrame, cutoff: dt.time) -> pd.Series:
     window = bars[(times >= SESSION_START) & (times < cutoff)]
     vol = window["volume"].groupby(window.index.date).sum()
     # A session with bars but none inside the window traded zero shares there; keep it as 0.
-    sessions = sorted(set(bars.index.date))
+    # Sunday 21:00 bars are Monday's: counted as a Sunday, they would add a zero-volume session.
+    sessions = sorted(set((bars.index + OVERNIGHT_LEAD).date))
     return vol.reindex(sessions, fill_value=0.0).astype(float)
 
 
