@@ -3269,6 +3269,9 @@ def rsfilter(
         if not include_etfs:
             keep = stock_universe(client) | {params.benchmark}
             bars = bars[bars["ticker"].isin(keep)]
+        # cached bars from before a split are not re-adjusted: leave split names out
+        split = client.split_tickers(pd.to_datetime(bars["date"]).min().date()) - {params.benchmark}
+        bars = bars[~bars["ticker"].isin(split)]
         result = compute_rs_filter(bars, params)
     except (MassiveError, RSFilterError) as exc:
         raise click.ClickException(str(exc)) from exc

@@ -156,6 +156,18 @@ class MassiveREST:
             pages += 1
         return out
 
+    def split_tickers(self, since: dt.date, *, max_pages: int = 20) -> set[str]:
+        """Tickers with a split executed on or after ``since``. Cached grouped bars from before a
+        split are not re-adjusted, so a filter over cached history must leave these names out."""
+        page = self._get("/v3/reference/splits", {"execution_date.gte": since.isoformat(), "limit": 1000})
+        out = {r["ticker"] for r in page.get("results") or []}
+        pages = 1
+        while page.get("next_url") and pages < max_pages:
+            page = self._get_url(page["next_url"])
+            out |= {r["ticker"] for r in page.get("results") or []}
+            pages += 1
+        return out
+
     def grouped_daily(self, day: dt.date) -> pd.DataFrame:
         j = self._get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true"})
         return pd.DataFrame(j.get("results") or [])

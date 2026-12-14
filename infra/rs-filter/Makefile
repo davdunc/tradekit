@@ -9,6 +9,7 @@ PANDAS_LAYER    ?= arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Pyth
 SLACK_SECRET    ?= falcon/slack
 MASSIVE_SECRET  ?= falcon/massive
 SCHEDULE ?= DISABLED
+GROUPED_BUCKET ?= $(shell aws --profile $(PROFILE) --region $(REGION) cloudformation describe-stacks --stack-name falcon-actions --query "Stacks[0].Outputs[?OutputKey=='DistillBucketName'].OutputValue" --output text)
 AWS = aws --profile $(PROFILE) --region $(REGION)
 
 .PHONY: build test package deploy run-premarket run-eod latest clean
@@ -31,7 +32,7 @@ deploy: package
 	@test -n "$(MASSIVE_SECRET)" || (echo "set MASSIVE_SECRET to the existing app's secret name" && exit 1)
 	$(AWS) cloudformation deploy --stack-name $(STACK) --template-file packaged.yaml \
 	  --capabilities CAPABILITY_IAM --parameter-overrides PandasLayerArn=$(PANDAS_LAYER) \
-	  SlackSecretId=$(SLACK_SECRET) MassiveSecretId=$(MASSIVE_SECRET) ScheduleState=$(SCHEDULE)
+	  SlackSecretId=$(SLACK_SECRET) MassiveSecretId=$(MASSIVE_SECRET) GroupedBucket=$(GROUPED_BUCKET) ScheduleState=$(SCHEDULE)
 
 run-premarket:
 	$(AWS) stepfunctions start-execution --state-machine-arn $$($(AWS) cloudformation describe-stacks \

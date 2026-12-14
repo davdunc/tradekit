@@ -12,6 +12,12 @@ Parameters:
     Type: String
     Default: falcon/slack
     Description: Existing secret with {bot_token, channel}. Empty = no Slack post.
+  GroupedBucket:
+    Type: String
+    Description: >-
+      falcon-actions' DistillBucket. Its grouped/{date}.json.gz files (raw Massive grouped daily,
+      written nightly by distill-evening) are read here, and any missing session is backfilled in
+      the same format.
   PandasLayerArn:
     Type: String
     Default: arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:16
@@ -72,6 +78,12 @@ Resources:
                 Action: s3:ListBucket
                 Resource: !GetAtt DataBucket.Arn
               - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${GroupedBucket}/grouped/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${GroupedBucket}"
+              - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource:
                   - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${MassiveSecretId}-*"
@@ -91,7 +103,7 @@ Resources:
       MemorySize: 256
       Layers: [!Ref PandasLayerArn]
       Environment:
-        Variables: { BUCKET: !Ref DataBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
 
   FetchFunction:
     Type: AWS::Lambda::Function
@@ -104,7 +116,7 @@ Resources:
       MemorySize: 512
       Layers: [!Ref PandasLayerArn]
       Environment:
-        Variables: { BUCKET: !Ref DataBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
 
   ComputeFunction:
     Type: AWS::Lambda::Function
@@ -117,7 +129,7 @@ Resources:
       MemorySize: 2048
       Layers: [!Ref PandasLayerArn]
       Environment:
-        Variables: { BUCKET: !Ref DataBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
 
   PublishFunction:
     Type: AWS::Lambda::Function

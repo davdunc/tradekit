@@ -22,7 +22,7 @@ class FakeS3:
         if Key not in self.objects:
             raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
 
-    def put_object(self, Bucket, Key, Body, ContentType=None):  # noqa: N803
+    def put_object(self, Bucket, Key, Body, ContentType=None, ContentEncoding=None):  # noqa: N803
         self.objects[Key] = Body
 
     def get_object(self, Bucket, Key):  # noqa: N803
@@ -63,6 +63,8 @@ def test_plan_fetch_compute(handlers, monkeypatch):
         if "/grouped/" in path:
             day = path.rsplit("/", 1)[1]
             return _grouped(day, calls.count(path) + len(calls))
+        if path == "/v3/reference/splits":
+            return {"results": [{"ticker": "SPLT"}]}
         if path == "/v3/reference/tickers":
             return {"results": [{"ticker": "LEAD"}, {"ticker": "LAGG"}]}
         raise AssertionError(path)
@@ -81,9 +83,11 @@ def test_plan_fetch_compute(handlers, monkeypatch):
     assert summary["leaders"] == ["LEAD"]
     assert summary["laggards"] == ["LAGG"]
     stored = json.loads(handlers._s3.objects["rs-filter/results/latest.json"])
+    day0 = json.loads(gzip.decompress(handlers._s3.objects[f"grouped/{plan['days'][-1]}.json.gz"]))
+    assert {"T", "o", "h", "l", "c", "v"} <= set(day0[0])  # distill's raw format, shared cache
     assert stored["session"] == "2026-12-11"
     assert "apiKey" not in json.dumps(stored)
-    holiday = json.loads(gzip.decompress(handlers._s3.objects["rs-filter/grouped/2026-11-26.json.gz"]))
+    holiday = json.loads(gzip.decompress(handlers._s3.objects["grouped/2026-11-26.json.gz"]))
     assert holiday == []
 
 

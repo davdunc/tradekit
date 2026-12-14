@@ -32,6 +32,9 @@ NY = ZoneInfo("America/New_York")
 BASE = "https://api.polygon.io"
 BUCKET = os.environ.get("BUCKET", "")
 PREFIX = os.environ.get("PREFIX", "rs-filter")
+# Whole-market grouped daily bars are shared with falcon-distill (falcon-actions stack): same key
+# (grouped/{day}.json.gz), same body (Massive's raw `results` list, gzip), empty list = holiday.
+GROUPED_BUCKET = os.environ.get("GROUPED_BUCKET") or BUCKET
 _s3 = boto3.client("s3")
 _key_cache: dict[str, str] = {}
 
@@ -82,26 +85,27 @@ def _get(path: str, params: dict | None = None, *, url: str | None = None, attem
 
 
 def _day_key(day: str) -> str:
-    return f"{PREFIX}/grouped/{day}.json.gz"
+    return f"grouped/{day}.json.gz"  # falcon-distill's key, in GROUPED_BUCKET
 
 
-def _exists(key: str) -> bool:
+def _exists(key: str, bucket: str | None = None) -> bool:
     try:
-        _s3.head_object(Bucket=BUCKET, Key=key)
+        _s3.head_object(Bucket=bucket or BUCKET, Key=key)
         return True
     except ClientError:
         return False
 
 
-def _put_json(key: str, obj, *, gz: bool = False) -> None:
+def _put_json(key: str, obj, *, gz: bool = False, bucket: str | None = None) -> None:
     body = json.dumps(obj, separators=(",", ":")).encode()
+    extra = {"ContentEncoding": "gzip"} if gz else {}
     if gz:
         body = gzip.compress(body)
-    _s3.put_object(Bucket=BUCKET, Key=key, Body=body, ContentType="application/json")
+    _s3.put_object(Bucket=bucket or BUCKET, Key=key, Body=body, ContentType="application/json", **extra)
 
 
-def _get_json(key: str, *, gz: bool = False):
-    body = _s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+def _get_json(key: str, *, gz: bool = False, bucket: str | None = None):
+    body = _s3.get_object(Bucket=bucket or BUCKET, Key=key)["Body"].read()
     return json.loads(gzip.decompress(body) if gz else body)
 
 
@@ -124,7 +128,7 @@ def plan_sessions(event, _ctx=None) -> dict:
             days.append(day.isoformat())
         day -= dt.timedelta(days=1)
     days.reverse()
-    missing = [d for d in days if not _exists(_day_key(d))]
+    missing = [d for d in days if not _exists(_day_key(d), GROUPED_BUCKET)]
     return {**event, "mode": mode, "asof": asof.isoformat(), "days": days, "to_fetch": missing}
 
 
@@ -135,17 +139,12 @@ def fetch_day(event, _ctx=None) -> dict:
     """Store one session's whole-market daily bars. Idempotent; a holiday stores an empty list."""
     day = event["day"]
     key = _day_key(day)
-    if _exists(key):
+    if _exists(key, GROUPED_BUCKET):
         return {"day": day, "rows": None, "cached": True}
-    j = _get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true"})
-    rows = [
-        {"t": r["T"], "h": r["h"], "l": r["l"], "c": r["c"], "v": r.get("v", 0)}
-        for r in j.get("results") or []
-        if r.get("c")
-    ]
+    rows = _get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true"}).get("results") or []
     today = dt.datetime.now(NY).date().isoformat()
-    if day < today or rows:  # never cache today's empty answer; a completed day is final
-        _put_json(key, rows, gz=True)
+    if day < today or rows:  # same rule as distill: cache holidays, never an empty today
+        _put_json(key, rows, gz=True, bucket=GROUPED_BUCKET)
     return {"day": day, "rows": len(rows), "cached": False}
 
 
@@ -198,11 +197,11 @@ def compute(event, _ctx=None) -> dict:
     p = RSFilterParams(**(event.get("params") or {}))
     frames = []
     for day in event["days"]:
-        rows = _get_json(_day_key(day), gz=True) if _exists(_day_key(day)) else []
+        key = _day_key(day)
+        rows = _get_json(key, gz=True, bucket=GROUPED_BUCKET) if _exists(key, GROUPED_BUCKET) else []
         if rows:
-            df = pd.DataFrame(rows).rename(
-                columns={"t": "ticker", "h": "high", "l": "low", "c": "close", "v": "volume"}
-            )
+            cols = {"T": "ticker", "h": "high", "l": "low", "c": "close", "v": "volume"}
+            df = pd.DataFrame(rows).rename(columns=cols)[list(cols.values())]
             df["date"] = day
             frames.append(df)
     frames = frames[-p.sessions_needed :]
@@ -211,6 +210,17 @@ def compute(event, _ctx=None) -> dict:
     bars = pd.concat(frames, ignore_index=True)
     if event.get("mode") == "premarket" and event.get("live", True):
         bars = pd.concat([bars, pd.DataFrame(_snapshot_rows(event["asof"]))], ignore_index=True)
+    # Cached grouped files written before a split are never re-adjusted (a 1:10 reverse split reads as
+    # +900%), so names with a split inside the window are left out.
+    since = min(event["days"])
+    page = _get("/v3/reference/splits", {"execution_date.gte": since, "limit": 1000})
+    split = {r["ticker"] for r in page.get("results") or []}
+    for _ in range(20):
+        if not page.get("next_url"):
+            break
+        page = _get("", url=page["next_url"])
+        split |= {r["ticker"] for r in page.get("results") or []}
+    bars = bars[~bars["ticker"].isin(split - {p.benchmark})]
     if not event.get("include_etfs"):
         bars = bars[bars["ticker"].isin(_universe() | {p.benchmark})]
     result = compute_rs_filter(bars, p)
@@ -232,6 +242,7 @@ def compute(event, _ctx=None) -> dict:
         "benchmark_pct_n": round(result.attrs["benchmark_pct_n"], 4),
         "params": result.attrs["params"],
         "scored": int(len(result)),
+        "excluded_splits": len(split),
         "leaders": rows(result[result["signal"] == 1].head(top)),
         "laggards": rows(result[result["signal"] == -1].sort_values("score").head(top)),
     }

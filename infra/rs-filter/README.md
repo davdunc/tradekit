@@ -22,7 +22,7 @@ EventBridge Scheduler (America/New_York, weekdays)
 | Step | What it does | Massive calls |
 |---|---|---|
 | PlanSessions | Lists the last ~72 weekdays: the 60 sessions the filter needs plus a holiday margin. Returns the ones not yet in S3. | 0 |
-| FetchDay (Map) | Stores one session's whole-market grouped daily bars as `s3://…/rs-filter/grouped/DATE.json.gz`. A completed day is final, so a day already stored is never fetched again. A holiday is stored as an empty list. | 1 per missing day |
+| FetchDay (Map) | **Shares falcon-distill's cache.** Reads `grouped/DATE.json.gz` from falcon-actions' DistillBucket. That file holds the raw Massive grouped-daily list and is written each night by distill-evening at 20:00 ET. Only a day that is missing (history older than distill's) is fetched, and it is written back in distill's exact format. | 1 per missing day |
 | Compute | Loads the sessions and drops everything that isn't a common stock or ADR. In premarket mode it adds the live whole-market snapshot as "today". Then it runs `compute_rs_filter`. Results go to `results/DATE/MODE.json` and `results/latest.json`. | 1 (snapshot) + about 15 once a day for the stock list |
 | Publish | Posts tickers and % values only to Slack, through a webhook kept in Secrets Manager. It is skipped if no webhook is configured. | 0 |
 | NotifyFailure | Posts the failed run's error type. It never posts the error message. | 0 |
