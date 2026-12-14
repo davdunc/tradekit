@@ -6,19 +6,16 @@ Description: >-
 Parameters:
   MassiveSecretId:
     Type: String
-    Description: >-
-      Name of the EXISTING Secrets Manager secret (owned by the application already in this account)
-      that holds the Massive API key: a plain string or JSON with MASSIVE_API_KEY / POLYGON_API_KEY.
-      This stack only reads it.
-  SlackWebhookSecretId:
+    Default: falcon/massive
+    Description: Existing secret (falcon-actions stack) with MASSIVE_API_KEY. This stack only reads it.
+  SlackSecretId:
     Type: String
-    Default: ""
-    Description: Optional secret holding a Slack incoming-webhook URL. Empty = no Slack post.
+    Default: falcon/slack
+    Description: Existing secret with {bot_token, channel}. Empty = no Slack post.
   PandasLayerArn:
     Type: String
-    Description: >-
-      AWS SDK for pandas managed layer for python3.13 in this region, e.g.
-      arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:<version>
+    Default: arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:16
+    Description: AWS SDK for pandas managed layer (3.17.1, python3.13, x86_64).
   Sessions:
     Type: Number
     Default: 60
@@ -30,7 +27,7 @@ Parameters:
     Description: Leave DISABLED until a manual execution has been checked.
 
 Conditions:
-  HasSlack: !Not [!Equals [!Ref SlackWebhookSecretId, ""]]
+  HasSlack: !Not [!Equals [!Ref SlackSecretId, ""]]
 
 Resources:
   DataBucket:
@@ -80,7 +77,7 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${MassiveSecretId}-*"
                   - !If
                     - HasSlack
-                    - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SlackWebhookSecretId}-*"
+                    - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SlackSecretId}-*"
                     - !Ref AWS::NoValue
 
   PlanFunction:
@@ -136,7 +133,7 @@ Resources:
         Variables:
           BUCKET: !Ref DataBucket
           MASSIVE_SECRET_ID: !Ref MassiveSecretId
-          SLACK_WEBHOOK_SECRET_ID: !Ref SlackWebhookSecretId
+          SLACK_SECRET_ID: !Ref SlackSecretId
 
   NotifyFailureFunction:
     Type: AWS::Lambda::Function
@@ -152,7 +149,7 @@ Resources:
         Variables:
           BUCKET: !Ref DataBucket
           MASSIVE_SECRET_ID: !Ref MassiveSecretId
-          SLACK_WEBHOOK_SECRET_ID: !Ref SlackWebhookSecretId
+          SLACK_SECRET_ID: !Ref SlackSecretId
 
   StateMachineRole:
     Type: AWS::IAM::Role

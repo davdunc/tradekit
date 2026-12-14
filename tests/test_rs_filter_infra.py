@@ -8,22 +8,19 @@ import pathlib
 import sys
 
 import pytest
+from botocore.exceptions import ClientError
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "infra" / "rs-filter" / "src" / "handlers.py"
 
 
 class FakeS3:
-    class exceptions:  # noqa: N801 — mirrors boto3's attribute
-        class ClientError(Exception):
-            pass
-
     def __init__(self):
         self.objects: dict[str, bytes] = {}
 
     def head_object(self, Bucket, Key):  # noqa: N803
         if Key not in self.objects:
-            raise self.exceptions.ClientError(Key)
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
 
     def put_object(self, Bucket, Key, Body, ContentType=None):  # noqa: N803
         self.objects[Key] = Body
@@ -91,5 +88,16 @@ def test_plan_fetch_compute(handlers, monkeypatch):
 
 
 def test_publish_without_webhook_is_a_noop(handlers, monkeypatch):
-    monkeypatch.delenv("SLACK_WEBHOOK_SECRET_ID", raising=False)
-    assert handlers.publish({"summary": {}})["published"] is False
+    monkeypatch.delenv("SLACK_SECRET_ID", raising=False)
+    summary = {
+        "mode": "eod",
+        "session": "2026-12-11",
+        "benchmark_pct_today": 0.25,
+        "benchmark_pct_n": -3.1,
+        "scored": 2,
+        "leaders": ["LEAD"],
+        "laggards": [],
+        "result_key": "k",
+    }
+    assert handlers.publish({"summary": summary})["published"] is False
+    assert handlers.notify_failure({"error": {"Error": "MassiveError"}})["published"] is False

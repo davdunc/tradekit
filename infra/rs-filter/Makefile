@@ -3,10 +3,12 @@
 PROFILE ?= stockability
 REGION  ?= us-east-2
 STACK   ?= tradekit-rs-filter
-ARTIFACT_BUCKET ?=            # an existing bucket for packaged code (cloudformation package)
-PANDAS_LAYER    ?=            # arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:<n>
-SLACK_SECRET    ?=
-MASSIVE_SECRET  ?=            # the existing app's Massive secret in this account (name, not value)
+ACCOUNT ?= $(shell aws --profile $(PROFILE) sts get-caller-identity --query Account --output text)
+ARTIFACT_BUCKET ?= falcon-deploy-$(ACCOUNT)-$(REGION)
+PANDAS_LAYER    ?= arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:16
+SLACK_SECRET    ?= falcon/slack
+MASSIVE_SECRET  ?= falcon/massive
+SCHEDULE ?= DISABLED
 AWS = aws --profile $(PROFILE) --region $(REGION)
 
 .PHONY: build test package deploy run-premarket run-eod latest clean
@@ -22,14 +24,14 @@ test: build
 package: build
 	@test -n "$(ARTIFACT_BUCKET)" || (echo "set ARTIFACT_BUCKET" && exit 1)
 	$(AWS) cloudformation package --template-file template.yaml --s3-bucket $(ARTIFACT_BUCKET) \
-	  --s3-prefix $(STACK) --output-template-file packaged.yaml
+	  --s3-prefix falcon-deploy/$(STACK) --output-template-file packaged.yaml
 
 deploy: package
 	@test -n "$(PANDAS_LAYER)" || (echo "set PANDAS_LAYER" && exit 1)
 	@test -n "$(MASSIVE_SECRET)" || (echo "set MASSIVE_SECRET to the existing app's secret name" && exit 1)
 	$(AWS) cloudformation deploy --stack-name $(STACK) --template-file packaged.yaml \
 	  --capabilities CAPABILITY_IAM --parameter-overrides PandasLayerArn=$(PANDAS_LAYER) \
-	  SlackWebhookSecretId=$(SLACK_SECRET) MassiveSecretId=$(MASSIVE_SECRET) ScheduleState=DISABLED
+	  SlackSecretId=$(SLACK_SECRET) MassiveSecretId=$(MASSIVE_SECRET) ScheduleState=$(SCHEDULE)
 
 run-premarket:
 	$(AWS) stepfunctions start-execution --state-machine-arn $$($(AWS) cloudformation describe-stacks \

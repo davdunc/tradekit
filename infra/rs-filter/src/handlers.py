@@ -23,6 +23,7 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 import boto3
+from botocore.exceptions import ClientError
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -88,7 +89,7 @@ def _exists(key: str) -> bool:
     try:
         _s3.head_object(Bucket=BUCKET, Key=key)
         return True
-    except _s3.exceptions.ClientError:
+    except ClientError:
         return False
 
 
@@ -252,43 +253,43 @@ def compute(event, _ctx=None) -> dict:
 # ── Step 4: publish ──────────────────────────────────────────────────────────
 
 
-def publish(event, _ctx=None) -> dict:
-    """Post the leader / laggard tickers to Slack (webhook in Secrets Manager). Tickers and %s only."""
-    secret = os.environ.get("SLACK_WEBHOOK_SECRET_ID")
+def _slack(text: str) -> dict:
+    """chat.postMessage with the account's existing Slack secret ({bot_token, channel})."""
+    secret = os.environ.get("SLACK_SECRET_ID")
     if not secret:
-        return {"published": False, "reason": "no SLACK_WEBHOOK_SECRET_ID"}
-    hook = boto3.client("secretsmanager").get_secret_value(SecretId=secret)["SecretString"].strip()
+        return {"published": False, "reason": "no SLACK_SECRET_ID"}
+    cfg = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=secret)["SecretString"])
+    token, channel = cfg.get("bot_token") or cfg.get("SLACK_BOT_TOKEN"), cfg.get("channel")
+    if not token or not channel:
+        log.error("slack secret missing bot_token/channel; keys %s", sorted(cfg))  # names only
+        return {"published": False, "reason": "slack secret incomplete"}
+    req = urllib.request.Request(
+        "https://slack.com/api/chat.postMessage",
+        data=json.dumps({"channel": channel, "text": text}).encode(),
+        headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            body = json.load(r)
+    except urllib.error.URLError as e:
+        log.error("slack publish failed: %s", type(e).__name__)
+        return {"published": False, "reason": type(e).__name__}
+    return {"published": bool(body.get("ok")), "reason": body.get("error"), "ts": body.get("ts")}
+
+
+def publish(event, _ctx=None) -> dict:
+    """Post the leader / laggard tickers to Slack. Tickers and % values only."""
     s = event["summary"] if "summary" in event else event
-    text = (
+    return _slack(
         f":bar_chart: `[rs-filter]` {s['mode']} · session {s['session']} · SPY today "
         f"{s['benchmark_pct_today']:+.2f}% / 5-session {s['benchmark_pct_n']:+.2f}% · {s['scored']} scored\n"
         f"• leaders: {', '.join(s['leaders'][:15]) or 'none'}\n"
         f"• laggards: {', '.join(s['laggards'][:15]) or 'none'}\n"
         f"• full table: s3://{BUCKET}/{s['result_key']}"
     )
-    req = urllib.request.Request(
-        hook, data=json.dumps({"text": text}).encode(), headers={"Content-Type": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return {"published": r.status == 200}
-    except urllib.error.URLError as e:
-        log.error("slack publish failed: %s", type(e).__name__)
-        return {"published": False, "reason": type(e).__name__}
 
 
 def notify_failure(event, _ctx=None) -> dict:
-    """Catch-all: post the failed state and error type (never the message) to Slack."""
+    """Catch-all: post the failed run's error type (never the message) to Slack."""
     err = (event.get("error") or {}).get("Error", "Unknown")
-    return publish(
-        {
-            "mode": f"FAILED ({err})",
-            "session": event.get("asof", "?"),
-            "benchmark_pct_today": 0.0,
-            "benchmark_pct_n": 0.0,
-            "scored": 0,
-            "leaders": [],
-            "laggards": [],
-            "result_key": "n/a",
-        }
-    )
+    return _slack(f":red_circle: `[rs-filter]` {event.get('mode', '?')} run for {event.get('asof', '?')} FAILED: {err}")
