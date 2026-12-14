@@ -1,7 +1,7 @@
 """Settings and configuration management for tradekit."""
 
 import os
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,6 +17,14 @@ ET = ZoneInfo("America/New_York")
 def now_et() -> datetime:
     """Get current time in US Eastern."""
     return datetime.now(ET)
+
+
+def previous_session(today: date | None = None) -> date:
+    """The last weekday before ``today`` (New York date by default). Market holidays are not skipped."""
+    day = (today or now_et().date()) - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
 
 
 def _project_root() -> Path:
@@ -59,6 +67,40 @@ def env_file_candidates() -> list[Path]:
         seen.add(key)
         ordered.append(p)
     return ordered
+
+
+def env_credential(name: str) -> str:
+    """Read ``name`` from the process env, falling back to the shared .env chain.
+
+    The settings fields are ``backtest_access_key`` / ``backtest_secret_key``, but the
+    shared .env stores these under the vendor's own ``MASSIVE_S3_*`` names. Pydantic maps
+    a field to an env var by field name, so it never sees them — and loading a .env into
+    pydantic settings does **not** populate ``os.environ``, so a plain ``os.environ.get``
+    fallback misses too. Both lookups therefore returned empty and the call failed as an
+    unauthenticated ``ClientError``, which the fetch handler reports as a bare exception
+    type (CWE-209). The result was a silent, blank-charted blotter.
+
+    ``env_file_candidates()`` is the sanctioned way to locate credentials on disk, so use
+    it rather than adding a pydantic alias — aliases resolve inconsistently against
+    ``env_file`` sources.
+    """
+    val = os.environ.get(name, "")
+    if val:
+        return val
+    for path in env_file_candidates():
+        try:
+            if not path.exists():
+                continue
+            for line in path.read_text().splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, raw = line.partition("=")
+                if key.strip().removeprefix("export ") == name:
+                    return raw.split("  #")[0].strip().strip("\"'")
+        except OSError:
+            continue
+    return ""
 
 
 def _resolve_env_files() -> list[str]:

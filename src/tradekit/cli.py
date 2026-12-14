@@ -9,7 +9,7 @@ import click
 from rich.console import Console
 
 from tradekit.analysis.gex import DEFAULT_RATE as GEX_DEFAULT_RATE
-from tradekit.config import get_settings, now_et, shared_env_path
+from tradekit.config import get_settings, now_et, previous_session, shared_env_path
 from tradekit.data.finviz_http import FinvizThrottled
 from tradekit.paths import data_dir as tradekit_data_dir
 from tradekit.paths import debate_dir, group_snapshot
@@ -1465,7 +1465,6 @@ def _fetch_stocked_up_context() -> dict:
 def gameplan(no_open: bool, no_youtube: bool, source: str | None):
     """Generate an SMB-style HTML game plan dashboard."""
     import webbrowser
-    from datetime import timedelta
 
     from tradekit.data.finviz import FinvizProvider, load_news, save_news
     from tradekit.reports.html import generate_gameplan_html, save_gameplan_html
@@ -1474,12 +1473,7 @@ def gameplan(no_open: bool, no_youtube: bool, source: str | None):
     settings = get_settings()
     provider = get_provider(source)
     today = now_et().date()
-    yesterday = today - timedelta(days=1)
-    # Skip weekends
-    if yesterday.weekday() == 6:  # Sunday
-        yesterday -= timedelta(days=2)
-    elif yesterday.weekday() == 5:  # Saturday
-        yesterday -= timedelta(days=1)
+    yesterday = previous_session(today)
 
     # --- Step 1: Regime ---
     console.print("[bold]Step 1/7: Market Regime[/bold]")
@@ -2525,6 +2519,44 @@ def gex(ticker: str, max_dte: int, rate: float, as_json: bool):
     else:
         # click.echo, not console.print — rich would treat the markdown table's
         # square brackets as markup and eat them.
+        click.echo(format_markdown(result))
+
+
+@cli.command()
+@click.argument("ticker")
+@click.option("--date", "session", default=None, help="Session YYYY-MM-DD (default: the previous weekday).")
+@click.option("--tick", type=float, default=None, help="Price bin (default ~0.1% of price, min 0.01).")
+@click.option("--value-share", type=float, default=None, help="Value area share of volume (default 0.70).")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of markdown.")
+def profile(ticker: str, session: str | None, tick: float | None, value_share: float, as_json: bool):
+    """Prior-session volume profile: point of control, value area high and low.
+
+    Regular-session 1-minute bars (Massive flat file, Polygon REST fallback), volume
+    spread across each bar's range. The three levels anchor the morning plan: an open
+    outside value that gets back in tends to rotate to the other side of value.
+    """
+    import datetime as _dt
+    import json
+
+    from tradekit.analysis.volume_profile import (
+        DEFAULT_VALUE_SHARE,
+        VolumeProfileError,
+        compute_profile,
+        fetch_session_bars,
+        format_markdown,
+        to_dict,
+    )
+
+    ticker = ticker.upper()
+    day = _dt.date.fromisoformat(session) if session else previous_session()
+    try:
+        bars = fetch_session_bars(ticker, day)
+        result = compute_profile(ticker, day, bars, tick=tick, value_share=value_share or DEFAULT_VALUE_SHARE)
+    except VolumeProfileError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(to_dict(result), indent=2))
+    else:
         click.echo(format_markdown(result))
 
 

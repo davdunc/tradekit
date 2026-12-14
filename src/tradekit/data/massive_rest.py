@@ -90,6 +90,25 @@ class MassiveREST:
             ["date", "open", "high", "low", "close", "volume"]
         ]
 
+    def minute_bars(self, ticker: str, day: dt.date) -> list:
+        """One session's 1-minute bars as ``MinuteBar`` tuples (New York time), sorted by time."""
+        from tradekit.data.minute_bars import MinuteBar
+
+        j = self._get(
+            f"/v2/aggs/ticker/{ticker}/range/1/minute/{day}/{day}", {"adjusted": "true", "sort": "asc", "limit": 50000}
+        )
+        return [
+            MinuteBar(
+                dt.datetime.fromtimestamp(r["t"] / 1000, tz=dt.UTC).astimezone(NY),
+                r["o"],
+                r["h"],
+                r["l"],
+                r["c"],
+                r["v"],
+            )
+            for r in j.get("results") or []
+        ]
+
     def grouped_daily(self, day: dt.date) -> pd.DataFrame:
         j = self._get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true"})
         return pd.DataFrame(j.get("results") or [])
