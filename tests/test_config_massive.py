@@ -29,6 +29,8 @@ VARS = [
     "BACKTEST_SECRET_KEY",
     "MASSIVE_S3_ACCESS_KEY",
     "MASSIVE_S3_SECRET_KEY",
+    "BACKTEST_ENDPOINT",
+    "MASSIVE_S3_ENDPOINT",
 ]
 
 
@@ -170,3 +172,35 @@ def test_the_checker_catches_hosts_names_and_f_strings(tmp_path):
     assert any("api.massive.com" in f for f in found)
     assert any("POLYGON_API_KEY" in f for f in found)
     assert any("BACKTEST_ACCESS_KEY" in f for f in found)
+
+
+# ----- the S3 endpoint and the [WARN] notice -----
+
+
+def test_old_endpoint_name_overrides_the_default_and_warns(env_files):
+    """A default must not hide a deprecated name: MASSIVE_S3_ENDPOINT was silently ignored before."""
+    env_files(shared_lines=["MASSIVE_S3_ENDPOINT=https://old.example"])
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://old.example"
+    assert warned == ["MASSIVE_S3_ENDPOINT is deprecated: rename it to BACKTEST_ENDPOINT in .env"]
+
+
+def test_new_endpoint_name_beats_the_old_one(env_files):
+    env_files(shared_lines=["BACKTEST_ENDPOINT=https://new.example", "MASSIVE_S3_ENDPOINT=https://old.example"])
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://new.example" and warned == []
+
+
+def test_neither_endpoint_name_keeps_the_default(env_files):
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://files.massive.com" and warned == []
+
+
+def test_old_names_run_and_log_at_warn_level(env_files, capfd):
+    """The old names keep working; the notice is a [WARN] line on stderr, not a bare message."""
+    env_files(shared_lines=["MASSIVE_S3_ACCESS_KEY=ak", "MASSIVE_S3_SECRET_KEY=sk"])
+    data, _ = settings()
+    assert (data.backtest_access_key, data.backtest_secret_key) == ("ak", "sk")
+    err = capfd.readouterr().err.splitlines()
+    assert "[WARN] MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env" in err
+    assert "[WARN] MASSIVE_S3_SECRET_KEY is deprecated: rename it to BACKTEST_SECRET_KEY in .env" in err
