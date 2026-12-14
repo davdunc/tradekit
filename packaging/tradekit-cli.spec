@@ -75,7 +75,7 @@ scoring, and bull/bear LLM-driven debate setups. It integrates with LifeOS
 and S3-compatible flat-file market data backends.
 
 Commands: analyze, cards, comps, debate, depth, earnings, gameplan, gex, groups, init,
-levels, morning, news, overnight, publish-review, regime, report, rs, rvol, sandwich,
+levels, morning, news, overnight, profile, publish-review, regime, report, rs, rvol, sandwich,
 scan, second-day, size, watchlist, weekly-review.
 
 On-disk paths follow the XDG Base Directory specification — data under
