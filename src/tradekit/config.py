@@ -3,7 +3,7 @@
 import logging
 import os
 import warnings
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -19,6 +19,14 @@ ET = ZoneInfo("America/New_York")
 def now_et() -> datetime:
     """Get current time in US Eastern."""
     return datetime.now(ET)
+
+
+def previous_session(today: date | None = None) -> date:
+    """The last weekday before ``today`` (New York date by default). Market holidays are not skipped."""
+    day = (today or now_et().date()) - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
 
 
 def _project_root() -> Path:

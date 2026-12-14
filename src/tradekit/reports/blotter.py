@@ -27,8 +27,6 @@ Data sources
 
 from __future__ import annotations
 
-import gzip
-import io
 import logging
 import os
 from dataclasses import dataclass
@@ -38,14 +36,13 @@ from zoneinfo import ZoneInfo
 
 import boto3
 import matplotlib
-import requests
 
 matplotlib.use("Agg")  # headless
 import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
-from tradekit.config import get_settings  # noqa: E402
+from tradekit.data.minute_bars import fetch_minute_bars  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -139,93 +136,6 @@ def fetch_round_trips(
     return rts
 
 
-def fetch_minute_bars(symbols: set[str], date: str, *, settings=None):
-    """Return {symbol: list[(dt_et, o, h, l, c)]} from the Massive minute flat file."""
-    settings = settings or get_settings()
-    d = settings.data
-    # Resolved once in config (#58), including the MASSIVE_S3_* aliases the shared .env may use.
-    ak, sk = d.backtest_access_key, d.backtest_secret_key
-    y, m, _ = date.split("-")
-    key = f"us_stocks_sip/minute_aggs_v1/{y}/{m}/{date}.csv.gz"
-    try:
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=d.backtest_endpoint,
-            aws_access_key_id=ak,
-            aws_secret_access_key=sk,
-        )
-        logger.info("Fetching s3://%s/%s", d.backtest_bucket, key)
-        body = s3.get_object(Bucket=d.backtest_bucket, Key=key)["Body"].read()
-    except Exception as exc:
-        # Log only the exception TYPE — never the message/traceback, which can
-        # surface AWS credential/config details (CWE-209). The flat file for the
-        # current date 403s until it's published the next day, so this is the
-        # expected path for a same-day blotter run, not just an error case.
-        logger.error("Failed to fetch minute bars for %s: %s", date, type(exc).__name__)
-        return _fetch_minute_bars_rest(symbols, date, settings=settings)
-    out: dict[str, list] = {s: [] for s in symbols}
-    with gzip.open(io.BytesIO(body), "rt", encoding="utf-8") as fh:
-        for line in fh:
-            tk, _, rest = line.partition(",")
-            if tk not in symbols:
-                continue
-            f = line.rstrip("\n").split(",")
-            # ticker,volume,open,close,high,low,window_start,transactions
-            o, c, h, low = float(f[2]), float(f[3]), float(f[4]), float(f[5])
-            t = datetime.fromtimestamp(int(f[6]) / 1e9, tz=UTC).astimezone(ET)
-            out[tk].append((t, o, h, low, c))
-    for s in out:
-        out[s].sort(key=lambda b: b[0])
-    return out
-
-
-def _fetch_minute_bars_rest(symbols: set[str], date: str, *, settings=None):
-    """Same-day fallback: Massive REST aggs API, one request per symbol.
-
-    Only reached when the S3 flat file isn't available (typically: it hasn't been
-    published yet for the current date — see ``fetch_minute_bars``). Same return
-    shape as the flat-file path so callers never need to know which source served
-    a given symbol.
-
-    Not routed through ``data.massive.MassiveProvider`` — its ``get_history()``
-    only accepts a relative ``period`` anchored to ``datetime.now()``, with no way
-    to request a specific historical date, so it cannot serve this call. See
-    docs/SPEC.md Known Gaps.
-    """
-    from tradekit.config import env_var
-
-    settings = settings or get_settings()
-    # Key and base URL from config only (#58); deprecated names are resolved there.
-    api_key, base_url = settings.data.massive_api_key, settings.data.massive_api_base.rstrip("/")
-    out: dict[str, list] = {s: [] for s in symbols}
-    if not api_key:
-        logger.error("No %s available for same-day fallback fetch", env_var("massive_api_key"))
-        return out
-    for symbol in symbols:
-        url = f"{base_url}/v2/aggs/ticker/{symbol}/range/1/minute/{date}/{date}"
-        try:
-            resp = requests.get(
-                url,
-                params={"adjusted": "true", "sort": "asc", "limit": 50000, "apiKey": api_key},
-                timeout=20,
-            )
-            resp.raise_for_status()
-            results = resp.json().get("results", [])
-        except Exception as exc:
-            # Same CWE-209 discipline as the S3 path: type only, never the
-            # message — a REST error can echo the request URL, which carries
-            # the API key as a query parameter.
-            logger.error("REST fallback failed for %s on %s: %s", symbol, date, type(exc).__name__)
-            continue
-        bars = []
-        for b in results:
-            t = datetime.fromtimestamp(b["t"] / 1000, tz=UTC).astimezone(ET)
-            bars.append((t, b["o"], b["h"], b["l"], b["c"]))
-        bars.sort(key=lambda bar: bar[0])
-        out[symbol] = bars
-    return out
-
-
 def _render_one(rt: RoundTrip, bars: list, out_path: Path) -> Path:
     lo = rt.entry_time - timedelta(minutes=WINDOW_MIN)
     hi = rt.exit_time + timedelta(minutes=WINDOW_MIN)
@@ -238,7 +148,7 @@ def _render_one(rt: RoundTrip, bars: list, out_path: Path) -> Path:
 
     if len(win) >= 2:
         width = 0.0004  # candle width in day-units (~35s)
-        for t, o, h, low, c in win:
+        for t, o, h, low, c, _v in win:
             x = mdates.date2num(t)
             col = UP if c >= o else DOWN
             ax.plot([x, x], [low, h], color=col, linewidth=0.7, zorder=2)

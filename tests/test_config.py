@@ -26,3 +26,13 @@ class TestConfig:
         presets = s.load_indicator_presets()
         assert "rsi" in presets
         assert presets["rsi"]["period"] == 14
+
+
+def test_previous_session_skips_weekends():
+    import datetime as dt
+
+    from tradekit.config import previous_session
+
+    assert previous_session(dt.date(2026, 12, 14)) == dt.date(2026, 12, 11)  # Mon -> Fri
+    assert previous_session(dt.date(2026, 12, 13)) == dt.date(2026, 12, 11)  # Sun -> Fri
+    assert previous_session(dt.date(2026, 12, 15)) == dt.date(2026, 12, 14)  # Tue -> Mon
