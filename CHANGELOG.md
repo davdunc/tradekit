@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tradekit scan --near-high PCT`: every stock within PCT% of its 52-week high** (#69).
+  Instead of gappers, it lists stocks (funds excluded) closest to the high first, from one
+  Finviz Elite export. The export is filtered server-side to the narrowest Finviz band (0–3,
+  0–5 or 0–10%) and cut exactly to PCT locally. PCT must be in (0, 10].
+  - Floors: the screener's `min_price` and `min_avg_volume` (`--min-volume` overrides).
+    `--max-price` applies only when given, because the gap scan's default cap would drop
+    the large caps.
+  - `--min-gap` and `--min-rvol` are gap-scan options and are usage errors with `--near-high`.
+  - `--json` emits the contract in `docs/output-schema.md` ("52-week-high scan").
+  - It needs `FINVIZ_AUTH_TOKEN`. Without it the scan exits with an error rather than an
+    empty list.
+
+### Fixed
+
+- **The Finviz Elite column map had no high/low distance columns (#69).** Codes 55–58 are now
+  mapped as `high_50d`, `low_50d`, `high_52w` and `low_52w`, and verified against the live
+  export. Code 55 is the **50-day** high: a hand-added 55 shows the wrong distance with no
+  error, which is how this was found.
+
 ## [0.7.0] — 2026-11-30
 
 ### Added

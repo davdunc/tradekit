@@ -34,6 +34,46 @@ def _format_volume(vol: int | float) -> str:
     return str(int(vol))
 
 
+def print_near_high_results(df: pd.DataFrame, within_pct: float):
+    """Print ``scan --near-high`` results: closest to the 52-week high first."""
+    title = f"Within {within_pct:g}% of 52-Week High"
+    if df.empty:
+        console.print(f"[yellow]{title}: No results found.[/yellow]")
+        return
+
+    table = Table(title=f"{title} ({len(df)})", show_lines=False, pad_edge=True)
+    table.add_column("#", style="dim", width=4)
+    table.add_column("Ticker", style="bold cyan", width=7)
+    table.add_column("Name", width=24, no_wrap=True)
+    table.add_column("Sector", width=16, no_wrap=True)
+    table.add_column("Price", justify="right", width=9)
+    table.add_column("Chg%", justify="right", width=7)
+    table.add_column("Off High", justify="right", width=8)
+    table.add_column("Avg Vol", justify="right", width=8)
+    table.add_column("RVOL", justify="right", width=5)
+
+    for i, row in df.iterrows():
+        change = row.get("change_pct")
+        if pd.isna(change):
+            change_text = Text("-", style="dim")
+        else:
+            change_text = Text(f"{change:+.2f}", style=_gap_color(change))
+        off = row.get("off_high_pct")
+        rvol = row.get("rvol")
+        table.add_row(
+            str(i + 1),
+            str(row.get("ticker", "")),
+            str(row.get("name", ""))[:24],
+            str(row.get("sector", ""))[:16],
+            f"${row.get('price', 0):.2f}",
+            change_text,
+            Text(f"{off:.2f}%", style="bold green" if off >= 0 else "white"),
+            _format_volume(row.get("avg_volume", 0)),
+            "-" if pd.isna(rvol) else f"{rvol:.2f}",
+        )
+    console.print(table)
+
+
 def print_scan_results(df: pd.DataFrame, title: str = "Pre-Market Scanner"):
     """Print scanner results as a rich table."""
     if df.empty:

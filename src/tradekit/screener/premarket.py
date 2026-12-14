@@ -71,6 +71,55 @@ def finviz_gainers(min_price: float, limit: int | None = 50) -> pd.DataFrame:
     return FinvizProvider().get_top_gainers(min_price=min_price)
 
 
+#: Finviz export header -> the near-high scan's output column (docs/output-schema.md).
+NEAR_HIGH_COLUMNS = {
+    "Ticker": "ticker",
+    "Company": "name",
+    "Sector": "sector",
+    "Industry": "industry",
+    "Price": "price",
+    "Change": "change_pct",
+    "52-Week High": "off_high_pct",
+    "Market Cap": "market_cap_m",
+    "Average Volume": "avg_volume",
+    "Relative Volume": "rvol",
+}
+
+
+class NearHighUnavailable(RuntimeError):
+    """The 52-week-high scan needs Finviz Elite; without it there is no answer, not an empty one."""
+
+
+def scan_near_high(
+    within_pct: float,
+    *,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    min_avg_volume: float | None = None,
+    refresh: bool = False,
+) -> pd.DataFrame:
+    """Every stock within ``within_pct`` % of its 52-week high, closest first (#69).
+
+    One Finviz Elite export, filtered server-side to the narrowest band and cut exactly here.
+    ``avg_volume`` is in shares (the export's thousands, converted); ``market_cap_m`` stays in
+    millions; ``off_high_pct`` is <= 0, and 0 means at the high.
+    """
+    from tradekit.data.finviz_elite import FinvizEliteConfig, FinvizEliteProvider, near_52w_high
+
+    cfg = FinvizEliteConfig.from_env()
+    if cfg is None:
+        raise NearHighUnavailable("the 52-week-high scan needs Finviz Elite: set FINVIZ_AUTH_TOKEN in the shared .env")
+    universe = FinvizEliteProvider(cfg).get_near_high_universe(within_pct, refresh=refresh)
+    df = near_52w_high(universe, within_pct, min_price=min_price, max_price=max_price, min_avg_volume=min_avg_volume)
+    df = df[[c for c in NEAR_HIGH_COLUMNS if c in df.columns]].rename(columns=NEAR_HIGH_COLUMNS)
+    for col in ("change_pct", "rvol", "market_cap_m", "avg_volume"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col].astype(str).str.rstrip("%"), errors="coerce")
+    if "avg_volume" in df.columns:
+        df["avg_volume"] = (df["avg_volume"] * 1000).round().astype("Int64")
+    return df.reset_index(drop=True)
+
+
 def scan_premarket(
     settings: Settings | None = None,
     preset: str = "premarket_gap",
