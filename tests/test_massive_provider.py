@@ -78,6 +78,18 @@ def test_average_volume_leaves_out_todays_partial_session(monkeypatch):
     assert p.get_quote("AAPL")["avg_volume"] == 100
 
 
+def test_average_volume_leaves_out_today_when_stamped_the_evening_before(monkeypatch):
+    evening = 3 * 3_600_000  # 21:00 ET the evening before, since 2026-12-07
+    rows = [bar(dt.date(2026, 12, 10), 1, 100), bar(dt.date(2026, 12, 11), 1, 5)]
+    rows = [{**r, "t": r["t"] - evening} for r in rows]
+    p, _ = provider(
+        monkeypatch,
+        {"/v2/snapshot/": SNAPSHOT, "/range/1/day/": {"results": rows}},
+        now=dt.datetime(2026, 12, 11, 11, 0, tzinfo=ET),
+    )
+    assert p.get_quote("AAPL")["avg_volume"] == 100
+
+
 def test_history_is_indexed_by_new_york_time_and_follows_next_url(monkeypatch):
     first = {"results": daily(2)["results"], "next_url": f"{BASE}/v2/aggs/ticker/AAPL/range/5/minute/next?cursor=1"}
     second = {"results": [bar(dt.date(2026, 10, 21), 400, 7)]}
