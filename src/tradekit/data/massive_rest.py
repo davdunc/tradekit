@@ -137,6 +137,37 @@ class MassiveREST:
         """The raw ``ticker`` object of the stock snapshot (``day``, ``min``, ``prevDay``, ``updated``)."""
         return self._get(f"/v2/snapshot/locale/us/markets/stocks/tickers/{ticker.upper()}").get("ticker") or {}
 
+    def market_snapshot(self) -> list[dict]:
+        """Raw ``ticker`` objects for every US stock in one request (``day``, ``min``, ``lastTrade``, ``prevDay``)."""
+        return self._get("/v2/snapshot/locale/us/markets/stocks/tickers").get("tickers") or []
+
+    def reference_tickers(self, ticker_type: str = "CS", *, max_pages: int = 20) -> list[str]:
+        """Active US stock tickers of one type (``CS`` = common stock, ``ADRC``, ``ETF``...), all pages."""
+        page = self._get(
+            "/v3/reference/tickers", {"market": "stocks", "type": ticker_type, "active": "true", "limit": 1000}
+        )
+        out = [r["ticker"] for r in page.get("results") or []]
+        pages = 1
+        while page.get("next_url"):
+            if pages >= max_pages:
+                raise MassiveError("too-many-pages", f"reference tickers {ticker_type}: more than {max_pages} pages")
+            page = self._get_url(page["next_url"])
+            out += [r["ticker"] for r in page.get("results") or []]
+            pages += 1
+        return out
+
+    def split_tickers(self, since: dt.date, *, max_pages: int = 20) -> set[str]:
+        """Tickers with a split executed on or after ``since``. Cached grouped bars from before a
+        split are not re-adjusted, so a filter over cached history must leave these names out."""
+        page = self._get("/v3/reference/splits", {"execution_date.gte": since.isoformat(), "limit": 1000})
+        out = {r["ticker"] for r in page.get("results") or []}
+        pages = 1
+        while page.get("next_url") and pages < max_pages:
+            page = self._get_url(page["next_url"])
+            out |= {r["ticker"] for r in page.get("results") or []}
+            pages += 1
+        return out
+
     def grouped_daily(self, day: dt.date) -> pd.DataFrame:
         j = self._get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true"})
         return pd.DataFrame(j.get("results") or [])

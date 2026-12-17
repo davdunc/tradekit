@@ -3204,6 +3204,140 @@ def profile(ticker: str, session: str | None, tick: float | None, value_share: f
         click.echo(format_markdown(result))
 
 
+@cli.command()
+@click.option("--lookback", type=int, default=5, show_default=True, help="Sessions for the multi-session spread.")
+@click.option("--rrs-len", type=int, default=12, show_default=True, help="Sessions for Real Relative Strength.")
+@click.option("--min-spread", type=float, default=0.5, show_default=True, help="Min spread vs SPY, % points.")
+@click.option("--min-rrs", type=float, default=0.5, show_default=True, help="Min |RRS|, stock ATRs.")
+@click.option("--min-rvol", type=float, default=0.0, show_default=True, help="Min RVOL (0 = off; in-play gate 2.0).")
+@click.option("--min-price", type=float, default=5.0, show_default=True)
+@click.option("--min-dollar-volume", type=float, default=20e6, show_default=True, help="Min average daily $ volume.")
+@click.option("--market-gate", is_flag=True, help="Leaders only when SPY is up over --lookback (laggards when down).")
+@click.option("--live", is_flag=True, help="Score today's live price from the Massive snapshot (premarket/intraday).")
+@click.option(
+    "--include-etfs", is_flag=True, help="Score every listed symbol, not only common stocks and ADRs (ETFs, SPACs...)."
+)
+@click.option("--side", type=click.Choice(["long", "short", "both"]), default="both", show_default=True)
+@click.option("--top", type=int, default=20, show_default=True, help="Rows per side.")
+@click.option("--tickers", default=None, help="Comma-separated: show only these (scored against the whole market).")
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
+def rsfilter(
+    lookback,
+    rrs_len,
+    min_spread,
+    min_rrs,
+    min_rvol,
+    min_price,
+    min_dollar_volume,
+    market_gate,
+    live,
+    include_etfs,
+    side,
+    top,
+    tickers,
+    as_json,
+):
+    """Relative strength vs SPY over the whole market, from Massive grouped daily bars.
+
+    The same leader / laggard rules as the TradingView "RS Filter vs SPY" script: a leader beats
+    SPY today, over --lookback sessions and on Real Relative Strength. One grouped request per
+    session (cached), so a warm run costs one request; --live adds one snapshot request.
+    """
+    import json
+
+    import pandas as pd
+
+    from tradekit.analysis.rs_filter import RSFilterError, RSFilterParams, compute_rs_filter
+    from tradekit.data.grouped_history import fetch_grouped_history, snapshot_session, stock_universe
+    from tradekit.data.massive_rest import MassiveError, MassiveREST
+
+    params = RSFilterParams(
+        lookback=lookback,
+        rrs_len=rrs_len,
+        min_spread=min_spread,
+        min_rrs=min_rrs,
+        min_rvol=min_rvol,
+        min_price=min_price,
+        min_dollar_volume=min_dollar_volume,
+        market_gate=market_gate,
+    )
+    try:
+        client = MassiveREST(app="tradekit-rsfilter")
+        bars = fetch_grouped_history(params.sessions_needed, client=client)
+        if live:
+            bars = pd.concat([bars, snapshot_session(client)], ignore_index=True)
+        if not include_etfs:
+            keep = stock_universe(client) | {params.benchmark}
+            bars = bars[bars["ticker"].isin(keep)]
+        # cached bars from before a split are not re-adjusted: leave split names out
+        split = client.split_tickers(pd.to_datetime(bars["date"]).min().date()) - {params.benchmark}
+        bars = bars[~bars["ticker"].isin(split)]
+        result = compute_rs_filter(bars, params)
+    except (MassiveError, RSFilterError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    scored = len(result)
+    if tickers:
+        want = [t.strip().upper() for t in tickers.split(",") if t.strip()]
+        result = result[result.index.isin(want)]
+    leaders = result[result["signal"] == 1].head(top)
+    laggards = result[result["signal"] == -1].sort_values("score").head(top)
+    meta = result.attrs
+    if as_json:
+
+        def rows(df):
+            return [
+                {"ticker": t, **{k: (None if pd.isna(v) else round(float(v), 4)) for k, v in r.items()}}
+                for t, r in df.iterrows()
+            ]
+
+        payload = {
+            "session": meta["session"],
+            "benchmark": meta["benchmark"],
+            "live": live,
+            "benchmark_pct_today": meta["benchmark_pct_today"],
+            "benchmark_pct_n": meta["benchmark_pct_n"],
+            "scored": scored,
+        }
+        if side in ("long", "both"):
+            payload["leaders"] = rows(leaders)
+        if side in ("short", "both"):
+            payload["laggards"] = rows(laggards)
+        if tickers:
+            payload["requested"] = rows(result)
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    click.echo(
+        f"### RS filter vs {meta['benchmark']} · session {meta['session']}{' (live)' if live else ''}\n"
+        f"{meta['benchmark']} today {meta['benchmark_pct_today']:+.2f}% · {lookback} sessions "
+        f"{meta['benchmark_pct_n']:+.2f}% · {scored} names passed price/liquidity gates\n"
+    )
+    cols = ["close", "spread_today", "spread_n", "rrs", "rvol", "score"]
+
+    def table(title, df):
+        click.echo(f"**{title}** ({len(df)})")
+        if df.empty:
+            click.echo("  none\n")
+            return
+        click.echo(
+            "| Ticker | Close | Spread today | Spread N | RRS | RVOL | Score |\n|---|---:|---:|---:|---:|---:|---:|"
+        )
+        for t, r in df[cols].iterrows():
+            click.echo(
+                f"| {t} | {r.close:.2f} | {r.spread_today:+.2f} | {r.spread_n:+.2f} | {r.rrs:+.2f} | "
+                f"{r.rvol:.2f} | {r.score:+.2f} |"
+            )
+        click.echo("")
+
+    if tickers:
+        table("Requested", result)
+    if side in ("long", "both"):
+        table("Leaders (+1)", leaders)
+    if side in ("short", "both"):
+        table("Laggards (−1)", laggards)
+
+
 @cli.group()
 def depth():
     """Order-book depth capture (#9): depth can't be backfilled, so record it as it happens."""

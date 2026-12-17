@@ -1,0 +1,273 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  tradekit RS filter vs SPY — Step Functions workflow over Massive grouped daily bars.
+  Premarket (live snapshot) and end-of-day runs on weekdays; results to S3, summary to Slack.
+
+Parameters:
+  MassiveSecretId:
+    Type: String
+    Default: falcon/massive
+    Description: Existing secret (falcon-actions stack) with MASSIVE_API_KEY. This stack only reads it.
+  SlackSecretId:
+    Type: String
+    Default: falcon/slack
+    Description: Existing secret with {bot_token, channel}. Empty = no Slack post.
+  GroupedBucket:
+    Type: String
+    Description: >-
+      falcon-actions' DistillBucket. Its grouped/{date}.json.gz files (raw Massive grouped daily,
+      written nightly by distill-evening) are read here, and any missing session is backfilled in
+      the same format.
+  PandasLayerArn:
+    Type: String
+    Default: arn:aws:lambda:us-east-2:336392948345:layer:AWSSDKPandas-Python313:16
+    Description: AWS SDK for pandas managed layer (3.17.1, python3.13, x86_64).
+  Sessions:
+    Type: Number
+    Default: 60
+    Description: Sessions of history kept on hand (must cover RSFilterParams.sessions_needed, 59 at defaults).
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Leave DISABLED until a manual execution has been checked.
+
+Conditions:
+  HasSlack: !Not [!Equals [!Ref SlackSecretId, ""]]
+
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-universe-snapshots
+            Status: Enabled
+            Prefix: rs-filter/universe/
+            ExpirationInDays: 7
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: rs-filter-data
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "${DataBucket.Arn}/rs-filter/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt DataBucket.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${GroupedBucket}/grouped/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${GroupedBucket}"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${MassiveSecretId}-*"
+                  - !If
+                    - HasSlack
+                    - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SlackSecretId}-*"
+                    - !Ref AWS::NoValue
+
+  PlanFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handlers.plan_sessions
+      Code: build/
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Layers: [!Ref PandasLayerArn]
+      Environment:
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+
+  FetchFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handlers.fetch_day
+      Code: build/
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 120
+      MemorySize: 512
+      Layers: [!Ref PandasLayerArn]
+      Environment:
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+
+  ComputeFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handlers.compute
+      Code: build/
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 300
+      MemorySize: 2048
+      Layers: [!Ref PandasLayerArn]
+      Environment:
+        Variables: { BUCKET: !Ref DataBucket, GROUPED_BUCKET: !Ref GroupedBucket, MASSIVE_SECRET_ID: !Ref MassiveSecretId }
+
+  PublishFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handlers.publish
+      Code: build/
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Layers: [!Ref PandasLayerArn]
+      Environment:
+        Variables:
+          BUCKET: !Ref DataBucket
+          MASSIVE_SECRET_ID: !Ref MassiveSecretId
+          SLACK_SECRET_ID: !Ref SlackSecretId
+
+  NotifyFailureFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handlers.notify_failure
+      Code: build/
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Layers: [!Ref PandasLayerArn]
+      Environment:
+        Variables:
+          BUCKET: !Ref DataBucket
+          MASSIVE_SECRET_ID: !Ref MassiveSecretId
+          SLACK_SECRET_ID: !Ref SlackSecretId
+
+  StateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: states.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-steps
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt PlanFunction.Arn
+                  - !GetAtt FetchFunction.Arn
+                  - !GetAtt ComputeFunction.Arn
+                  - !GetAtt PublishFunction.Arn
+                  - !GetAtt NotifyFailureFunction.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: "*"
+
+  StateMachineLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
+  StateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: tradekit-rs-filter
+      RoleArn: !GetAtt StateMachineRole.Arn
+      DefinitionS3Location: statemachine.asl.json
+      DefinitionSubstitutions:
+        PlanFunctionArn: !GetAtt PlanFunction.Arn
+        FetchFunctionArn: !GetAtt FetchFunction.Arn
+        ComputeFunctionArn: !GetAtt ComputeFunction.Arn
+        PublishFunctionArn: !GetAtt PublishFunction.Arn
+        NotifyFailureFunctionArn: !GetAtt NotifyFailureFunction.Arn
+      LoggingConfiguration:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup: { LogGroupArn: !GetAtt StateMachineLogs.Arn }
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: start-rs-filter
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref StateMachine
+
+  PremarketSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: RS filter, premarket (live snapshot as today), 08:15 ET weekdays
+      ScheduleExpression: cron(15 8 ? * MON-FRI *)
+      ScheduleExpressionTimezone: America/New_York
+      State: !Ref ScheduleState
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !Ref StateMachine
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"mode":"premarket","live":true,"sessions":${Sessions},"top":25}'
+
+  EodSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: RS filter, end of day on the closed session, 17:30 ET weekdays
+      ScheduleExpression: cron(30 17 ? * MON-FRI *)
+      ScheduleExpressionTimezone: America/New_York
+      State: !Ref ScheduleState
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !Ref StateMachine
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub '{"mode":"eod","sessions":${Sessions},"top":25}'
+
+Outputs:
+  StateMachineArn:
+    Value: !Ref StateMachine
+  DataBucketName:
+    Value: !Ref DataBucket
+  LatestResult:
+    Value: !Sub "s3://${DataBucket}/rs-filter/results/latest.json"

@@ -1,0 +1,82 @@
+{
+  "Comment": "RS filter vs SPY over the whole US market from Massive grouped daily bars. Plan -> fetch missing sessions (Map) -> compute -> publish. Read-only against the market data; writes only to its own S3 prefix.",
+  "StartAt": "PlanSessions",
+  "States": {
+    "PlanSessions": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": {
+        "FunctionName": "${PlanFunctionArn}",
+        "Payload": "{% $states.input %}"
+      },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"], "MaxAttempts": 3, "BackoffRate": 2, "IntervalSeconds": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Output": "{% $merge([$states.input, {'error': $states.errorOutput}]) %}", "Next": "NotifyFailure" }],
+      "Next": "FetchMissingSessions"
+    },
+    "FetchMissingSessions": {
+      "Type": "Map",
+      "Items": "{% $states.input.to_fetch %}",
+      "MaxConcurrency": 4,
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "FetchDay",
+        "States": {
+          "FetchDay": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Arguments": {
+              "FunctionName": "${FetchFunctionArn}",
+              "Payload": { "day": "{% $states.input %}" }
+            },
+            "Output": "{% $states.result.Payload %}",
+            "Retry": [
+              { "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"], "MaxAttempts": 3, "BackoffRate": 2, "IntervalSeconds": 2 },
+              { "ErrorEquals": ["MassiveError"], "MaxAttempts": 2, "BackoffRate": 3, "IntervalSeconds": 10 }
+            ],
+            "End": true
+          }
+        }
+      },
+      "Output": "{% $states.input %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Output": "{% $merge([$states.input, {'error': $states.errorOutput}]) %}", "Next": "NotifyFailure" }],
+      "Next": "Compute"
+    },
+    "Compute": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": {
+        "FunctionName": "${ComputeFunctionArn}",
+        "Payload": "{% $states.input %}"
+      },
+      "Assign": { "summary": "{% $states.result.Payload %}" },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "MaxAttempts": 2, "BackoffRate": 2, "IntervalSeconds": 5 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Output": "{% $merge([$states.input, {'error': $states.errorOutput}]) %}", "Next": "NotifyFailure" }],
+      "Next": "Publish"
+    },
+    "Publish": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": {
+        "FunctionName": "${PublishFunctionArn}",
+        "Payload": { "summary": "{% $summary %}" }
+      },
+      "Output": "{% $merge([$summary, {'publish': $states.result.Payload}]) %}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Output": "{% $merge([$summary, {'publish_error': $states.errorOutput.Error}]) %}", "Next": "Done" }],
+      "Next": "Done"
+    },
+    "Done": { "Type": "Succeed" },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": {
+        "FunctionName": "${NotifyFailureFunctionArn}",
+        "Payload": "{% $states.input %}"
+      },
+      "Next": "Failed"
+    },
+    "Failed": { "Type": "Fail", "Error": "RSFilterFailed", "Cause": "A step failed; the failure notice names the error type." }
+  },
+  "QueryLanguage": "JSONata"
+}
