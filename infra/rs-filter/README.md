@@ -9,7 +9,7 @@ and the TradingView "RS Filter vs SPY" script. All three share one implementatio
 
 ```
 EventBridge Scheduler (America/New_York, weekdays)
-  09:00  {"mode":"premarket","live":true}     17:30  {"mode":"eod"}
+  08:15  {"mode":"premarket","live":true}     17:30  {"mode":"eod"}
         │
         ▼
  ┌──────────────┐   ┌──────────────────────────┐   ┌──────────┐   ┌─────────┐

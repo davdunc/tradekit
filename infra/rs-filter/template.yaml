@@ -241,8 +241,8 @@ Resources:
   PremarketSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
-      Description: RS filter, premarket (live snapshot as today), 09:00 ET weekdays
-      ScheduleExpression: cron(0 9 ? * MON-FRI *)
+      Description: RS filter, premarket (live snapshot as today), 08:15 ET weekdays
+      ScheduleExpression: cron(15 8 ? * MON-FRI *)
       ScheduleExpressionTimezone: America/New_York
       State: !Ref ScheduleState
       FlexibleTimeWindow: { Mode: "OFF" }
