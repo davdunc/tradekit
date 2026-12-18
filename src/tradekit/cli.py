@@ -3045,7 +3045,7 @@ def gex(ticker: str, max_dte: int, rate: float, chain_source: str, as_json: bool
         source = _massive_source(chain)
 
     try:
-        result = compute_gex(chain, ticker=ticker, max_dte=max_dte, rate=rate)
+        result = compute_gex(chain, ticker=ticker, max_dte=max_dte, rate=rate, now=now_et())
     except GEXError as exc:
         raise click.ClickException(str(exc)) from exc
     result["source"] = source
