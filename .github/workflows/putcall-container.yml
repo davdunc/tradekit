@@ -1,0 +1,122 @@
+name: Put/call container
+
+# Builds the quadlet's container image, then boots a Fedora container with systemd and checks the
+# put/call units there: they parse (systemd-analyze verify), the quadlet generator turns the
+# .container into a service, both timers start, and the packaged service runs `tradekit putcall
+# record` to completion against a local stand-in for Massive (.github/ci/massive_stub.py), so no
+# API key is needed.
+#
+# The units ship as user units; here they run as system units, because a container's systemd has
+# no login session. The quadlet's own service isn't started: that would run Podman inside Podman.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - "src/**"
+      - "pyproject.toml"
+      - ".github/ci/massive_stub.py"
+      - ".github/workflows/putcall-container.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    name: Build image and start the put/call units under systemd
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      C: putcall-systemd
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the tradekit image (packaging/quadlet/Containerfile)
+        run: sudo podman build -t localhost/tradekit:latest -f packaging/quadlet/Containerfile .
+
+      - name: The image runs tradekit
+        run: sudo podman run --rm localhost/tradekit:latest putcall record --help
+
+      - name: Build a systemd test image on top of it
+        run: |
+          sudo podman build -t localhost/tradekit-systemd:ci -f - . <<'EOF'
+          FROM localhost/tradekit:latest
+          RUN dnf -y install systemd podman && dnf clean all \
+           && { [ -x /usr/bin/tradekit ] || ln -s "$(command -v tradekit)" /usr/bin/tradekit; }
+          ENTRYPOINT []
+          CMD ["/sbin/init"]
+          EOF
+
+      - name: Boot it
+        run: |
+          sudo podman run -d --name "$C" --systemd=always -v "$PWD:/src:ro" localhost/tradekit-systemd:ci
+          sudo podman exec "$C" systemctl is-system-running --wait || true
+
+      - name: Install the units
+        run: |
+          sudo podman exec "$C" bash -euxc '
+            cp /src/packaging/tradekit-putcall-daily.service /src/packaging/tradekit-putcall-daily.timer /etc/systemd/system/
+            mkdir -p /etc/containers/systemd
+            cp /src/packaging/quadlet/tradekit-putcall.container /etc/containers/systemd/
+            cp /src/packaging/quadlet/tradekit-putcall.timer /etc/systemd/system/
+            systemctl daemon-reload
+          '
+
+      - name: The units parse, and the quadlet generates a service
+        run: |
+          sudo podman exec "$C" bash -euxc '
+            systemd-analyze verify \
+              /etc/systemd/system/tradekit-putcall-daily.service \
+              /etc/systemd/system/tradekit-putcall-daily.timer \
+              /etc/systemd/system/tradekit-putcall.timer \
+              /run/systemd/generator/tradekit-putcall.service
+            systemctl cat tradekit-putcall.service | tee /tmp/quadlet.service
+            grep -q "podman run" /tmp/quadlet.service
+            grep -q "secret massive_api_key,type=env,target=MASSIVE_API_KEY" /tmp/quadlet.service
+            grep -q "putcall record SPX SPY" /tmp/quadlet.service
+          '
+
+      - name: Both timers start and are scheduled
+        run: |
+          sudo podman exec "$C" bash -euxc '
+            systemctl start tradekit-putcall-daily.timer tradekit-putcall.timer
+            systemctl is-active tradekit-putcall-daily.timer tradekit-putcall.timer
+            systemctl list-timers --all --no-pager
+            for t in tradekit-putcall-daily.timer tradekit-putcall.timer; do
+              next=$(systemctl show -p NextElapseUSecRealtime --value "$t")
+              test -n "$next" && test "$next" != "n/a"
+            done
+          '
+
+      - name: The packaged service runs to completion against a stand-in Massive
+        run: |
+          sudo podman exec "$C" bash -euxc '
+            systemd-run --unit=massive-stub python3 /src/.github/ci/massive_stub.py 8080
+            for _ in $(seq 20); do python3 -c "import urllib.request as u; u.urlopen(\"http://127.0.0.1:8080/v1/marketstatus/upcoming\")" && break; sleep 0.5; done
+            # Check the shipped ExecStart, then run it with --no-save: the recorded snapshot is for
+            # 2026-12-18, and a run that stores only accepts the current session.
+            systemctl show -p ExecStart tradekit-putcall-daily.service | grep -q "putcall record SPX SPY"
+            mkdir -p /etc/systemd/system/tradekit-putcall-daily.service.d
+            printf "%s\n" "[Service]" \
+              "Environment=MASSIVE_API_KEY=ci-test MASSIVE_API_BASE=http://127.0.0.1:8080" \
+              "Environment=TRADEKIT_PUTCALL_DB=/var/tmp/putcall.sqlite" \
+              "ExecStart=" \
+              "ExecStart=/usr/bin/tradekit putcall record SPX SPY --no-save" \
+              > /etc/systemd/system/tradekit-putcall-daily.service.d/ci.conf
+            systemctl daemon-reload
+            systemctl start tradekit-putcall-daily.service
+            systemctl show -p Result tradekit-putcall-daily.service | grep -q "Result=success"
+            journalctl -u tradekit-putcall-daily.service --no-pager | tee /tmp/run.log
+            grep -q "SPX 2026-12-18: volume P/C 1.19" /tmp/run.log
+            grep -q "SPY 2026-12-18: volume P/C 1.19" /tmp/run.log
+          '
+
+      - name: Show the container's journal on failure
+        if: failure()
+        run: sudo podman exec "$C" journalctl --no-pager -n 200 || true
+
+      - name: Clean up
+        if: always()
+        run: sudo podman rm -f "$C" || true
