@@ -15,6 +15,11 @@ package keep working.
 | `tradekit.conf.example` | Default config skeleton, installed to `/etc/tradekit/`. |
 | `tradekit-groups-daily.service` | systemd user service: runs `tradekit groups --diff auto`. |
 | `tradekit-groups-daily.timer` | systemd user timer: 22:45 UTC daily (post US close). |
+| `tradekit-putcall-daily.service` | systemd user service: runs `tradekit putcall record SPX SPY`. |
+| `tradekit-putcall-daily.timer` | systemd user timer: 22:15 UTC on weekdays (after the 16:30 ET final volume). |
+| `quadlet/Containerfile` | Image for running tradekit under Podman (build from the repo root). |
+| `quadlet/tradekit-putcall.container` | Podman quadlet: the put/call recorder in a container, key from a Podman secret. |
+| `quadlet/tradekit-putcall.timer` | Timer for the quadlet: the same weekday schedule. |
 
 ## Local build (Fedora or WSL Fedora)
 
@@ -114,4 +119,28 @@ because it writes to `$XDG_DATA_HOME/tradekit/`. To activate after install:
 systemctl --user daemon-reload
 systemctl --user enable --now tradekit-groups-daily.timer
 systemctl --user list-timers | grep tradekit       # confirm scheduled
+```
+
+### Daily put/call recorder
+
+`tradekit-putcall-daily.timer` records the SPX and SPY put/call ratios once each weekday after
+the close. Holidays need no calendar: `tradekit putcall record` asks Massive for market status
+and exits 0 on a closed day. The key comes from `MASSIVE_API_KEY` in `$HOME/.env`, as for every
+Massive command.
+
+```bash
+systemctl --user enable --now tradekit-putcall-daily.timer
+tradekit putcall show SPX                          # stored days with 5- and 10-day averages
+```
+
+Run it from a container instead with the quadlet in `quadlet/` (pick one, not both):
+
+```bash
+podman build -t localhost/tradekit:latest -f packaging/quadlet/Containerfile .
+printf %s "$MASSIVE_API_KEY" | podman secret create massive_api_key -
+mkdir -p ~/.config/containers/systemd ~/.config/systemd/user ~/.local/share/tradekit
+cp packaging/quadlet/tradekit-putcall.container ~/.config/containers/systemd/
+cp packaging/quadlet/tradekit-putcall.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now tradekit-putcall.timer
 ```

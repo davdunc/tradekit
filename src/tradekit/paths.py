@@ -150,6 +150,15 @@ def depth_dir() -> Path:
     return _env_path("TRADEKIT_DEPTH_DIR") or data_dir() / "depth"
 
 
+def putcall_db() -> Path:
+    """Daily put/call history (``tradekit putcall``): one SQLite file, one row per session and underlying.
+
+    ``$TRADEKIT_PUTCALL_DB`` overrides it. Massive keeps no open-interest history, so this file is
+    the only copy: back it up with the rest of the data directory.
+    """
+    return _env_path("TRADEKIT_PUTCALL_DB") or data_dir() / "putcall.sqlite"
+
+
 # --- Shared suite contracts — not ours to relocate alone --------------------
 
 

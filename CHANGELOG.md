@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tradekit putcall record` and `tradekit putcall show`: a daily put/call history from Massive.**
+  `record` pages through the whole option chain snapshot (`/v3/snapshot/options/I:SPX`, which
+  includes SPXW) and stores one row per session in SQLite (`$TRADEKIT_PUTCALL_DB`, default
+  `$XDG_DATA_HOME/tradekit/putcall.sqlite`): put and call volume and open interest, their ratios,
+  and the same for the front expiry. Default underlyings are SPX and SPY.
+  - Deterministic: the session date comes from the snapshot's latest trade time, not the clock,
+    and a session is stored once (`--force` replaces it). A run before 16:30 ET, when the day's
+    volume isn't final on the delayed feed, refuses to store; `--no-save` prints at any time.
+  - Weekends and market holidays (Massive's `/v1/marketstatus/upcoming`) exit 0 with nothing
+    stored, so a weekday timer needs no holiday calendar.
+  - Open interest is as of the prior session's close, as Massive documents it. Massive keeps no
+    OI history, which is why the rows are stored.
+  - `show` prints the stored sessions with 5- and 10-day averages of the volume ratio.
+- `tradekit-putcall-daily.service` and `.timer`: systemd user units, weekdays at 22:15 UTC.
+- `packaging/quadlet/`: a Containerfile and a Podman quadlet `.container` and `.timer` that run the
+  same command in a container, with the API key from a Podman secret.
+
 ## [0.7.0] — 2026-11-30
 
 ### Added

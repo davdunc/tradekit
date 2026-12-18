@@ -1,0 +1,15 @@
+[Unit]
+Description=Record the SPX/SPY put/call ratio after the US options close, weekdays
+Documentation=https://github.com/davdunc/tradekit
+
+[Timer]
+# SPX options close at 16:15 ET and Massive's Starter feed runs 15 minutes behind, so the day's
+# volume is final by 16:30 ET (`putcall record` refuses earlier). 22:15 UTC is 17:15 ET in winter
+# and 18:15 ET in summer: after that point year-round, and hours before the next session.
+# Holidays are skipped by the command, not here.
+OnCalendar=Mon..Fri *-*-* 22:15:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

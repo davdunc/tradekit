@@ -1,0 +1,13 @@
+[Unit]
+Description=Record the SPX/SPY put/call ratio after the US options close, weekdays (quadlet)
+Documentation=https://github.com/davdunc/tradekit
+
+[Timer]
+# Same schedule as tradekit-putcall-daily.timer; see the comment there.
+OnCalendar=Mon..Fri *-*-* 22:15:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+Unit=tradekit-putcall.service
+
+[Install]
+WantedBy=timers.target
