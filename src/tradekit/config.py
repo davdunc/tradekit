@@ -253,6 +253,10 @@ class ScreenerSettings(BaseSettings):
     max_price: float = 200.0
     min_avg_volume: int = 500_000
     max_results: int = 20
+    #: What a premarket gap is measured from (Massive only): ``close`` (16:00 ET regular close, the
+    #: default), ``after_hours`` (last trade before 20:00 ET) or ``handoff`` (last overnight trade
+    #: before 04:00 ET). See ``tradekit.analysis.gaps``.
+    gap_reference: str = "close"
 
 
 class AlertSettings(BaseSettings):

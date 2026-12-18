@@ -8,6 +8,10 @@ dependency is gone with it.
 
 Shapes follow the ``DataProvider`` contract (``data/base.py``), including the premarket gap
 contract (#51): no premarket session means ``gap_pct`` and ``pre_price`` are ``None``, never 0.
+
+``gap_pct`` is measured from the previous 16:00 ET regular close unless the provider is built with
+another ``gap_reference`` (see :mod:`tradekit.analysis.gaps`). Every premarket row also carries
+the after-hours close and the 04:00 ET overnight handoff, with the gap from each.
 """
 
 from __future__ import annotations
@@ -18,6 +22,15 @@ from collections.abc import Callable
 
 import pandas as pd
 
+from tradekit.analysis.gaps import (
+    AFTER_HOURS_CLOSE,
+    CLOSE,
+    DEFAULT_GAP_REFERENCE,
+    GAP_REFERENCES,
+    HANDOFF,
+    gap_pct,
+    gap_references,
+)
 from tradekit.config import now_et
 from tradekit.data.massive_rest import NY, MassiveREST
 
@@ -42,6 +55,9 @@ AVG_VOLUME_SESSIONS = 20
 AVG_VOLUME_LOOKBACK_DAYS = 45
 PREMARKET_OPEN = dt.time(4, 0)
 REGULAR_OPEN = dt.time(9, 30)
+#: Calendar days of minute bars behind a premarket gap: reaches the previous session's after-hours
+#: across a weekend and a holiday, in one request.
+GAP_LOOKBACK_DAYS = 7
 
 
 def in_premarket_window(now: dt.datetime) -> bool:
@@ -63,9 +79,17 @@ def premarket_bars(minute_bars: pd.DataFrame, today: dt.date) -> pd.DataFrame:
 class MassiveProvider:
     """``DataProvider`` on Massive's REST API. ``rest`` and ``clock`` are injectable for tests."""
 
-    def __init__(self, rest: MassiveREST | None = None, clock: Callable[[], dt.datetime] = now_et):
+    def __init__(
+        self,
+        rest: MassiveREST | None = None,
+        clock: Callable[[], dt.datetime] = now_et,
+        gap_reference: str = DEFAULT_GAP_REFERENCE,
+    ):
+        if gap_reference not in GAP_REFERENCES:
+            raise ValueError(f"unknown gap reference {gap_reference!r}; use one of {', '.join(GAP_REFERENCES)}")
         self._rest = rest if rest is not None else MassiveREST()  # raises MassiveError without a key
         self._clock = clock
+        self._gap_reference = gap_reference
 
     def _avg_volume(self, ticker: str) -> float:
         today = self._clock().date()
@@ -110,23 +134,41 @@ class MassiveProvider:
 
         ``pre_price`` is the latest premarket bar's close and ``pre_volume`` the sum of those bars'
         volume. Outside the window (or with no premarket trades yet) ``has_premarket`` is False,
-        ``pre_price`` and ``gap_pct`` are None, and the bars aren't requested. ``prev_close`` always
-        comes from the snapshot.
+        ``pre_price`` and every gap are None, and the bars aren't requested. ``prev_close`` always
+        comes from the snapshot: the official 16:00 ET close.
+
+        ``gap_pct`` is measured from the provider's ``gap_reference``, named in ``gap_ref``. If that
+        price is missing (no overnight trades, or before 2026-12-07), it falls back to the 16:00 ET
+        close and ``gap_ref`` says ``close``. ``gap_close_pct``, ``gap_after_hours_pct`` and
+        ``gap_handoff_pct`` give all three, with ``ref_after_hours`` (last trade before 20:00 ET in
+        the previous session), ``ref_handoff`` (last overnight trade before 04:00 ET) and
+        ``overnight_volume`` (21:00-04:00 ET).
         """
         now = self._clock().astimezone(NY)
-        bars = pd.DataFrame()
+        minute = bars = pd.DataFrame()
         if in_premarket_window(now):
-            bars = premarket_bars(self._rest.aggs(ticker, 1, "minute", now.date(), now.date()), now.date())
+            start = now.date() - dt.timedelta(days=GAP_LOOKBACK_DAYS)
+            minute = self._rest.aggs(ticker, 1, "minute", start, now.date())
+            bars = premarket_bars(minute, now.date())
         has_premarket = not bars.empty
         pre_price = float(bars["close"].iloc[-1]) if has_premarket else None
         prev_close = (self._rest.stock_snapshot(ticker).get("prevDay") or {}).get("c") or 0
-        gap = (pre_price - prev_close) / prev_close * 100 if pre_price and prev_close else None
+        refs = gap_references(minute, now.date())
+        references = {CLOSE: prev_close or None, AFTER_HOURS_CLOSE: refs.after_hours, HANDOFF: refs.handoff}
+        used = self._gap_reference if references[self._gap_reference] else CLOSE
         return {
             "ticker": ticker.upper(),
             "has_premarket": has_premarket,
             "pre_price": pre_price,
             "prev_close": prev_close,
-            "gap_pct": round(gap, 2) if gap is not None else None,
+            "gap_pct": gap_pct(pre_price, references[used]),
+            "gap_ref": used,
+            "gap_close_pct": gap_pct(pre_price, references[CLOSE]),
+            "gap_after_hours_pct": gap_pct(pre_price, references[AFTER_HOURS_CLOSE]),
+            "gap_handoff_pct": gap_pct(pre_price, references[HANDOFF]),
+            "ref_after_hours": refs.after_hours,
+            "ref_handoff": refs.handoff,
+            "overnight_volume": refs.overnight_volume,
             "pre_volume": float(bars["volume"].sum()) if has_premarket else 0,
             "pre_bars": len(bars),
             "pre_last": bars.index[-1] if has_premarket else None,

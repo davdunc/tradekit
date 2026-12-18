@@ -10,6 +10,12 @@ So this compares like with like: today's cumulative volume from 04:00 ET up to t
 the mean of the same window over the last ``lookback`` full sessions. Half-days are left out of
 the baseline. Pure computation over a minute-bar DataFrame indexed by New York time; the caller
 fetches the bars.
+
+Overnight trading (21:00-04:00 ET, since the 2026-12-07 session) is grouped with the trading date
+it belongs to and, by default, left out: the window still starts at 04:00 ET, so a baseline that
+reaches back before 2026-12-07 compares like with like. ``include_overnight=True`` counts from the
+21:00 ET overnight open the evening before instead, and builds its baseline only from sessions
+that had overnight trading.
 """
 
 from __future__ import annotations
@@ -19,10 +25,31 @@ from dataclasses import asdict, dataclass
 
 import pandas as pd
 
-#: Extended hours open at 04:00 ET; volume is counted from there.
+from tradekit.analysis.sessions import (
+    EXTENDED_DAY,
+    OVERNIGHT,
+    OVERNIGHT_FIRST_SESSION,
+    early_closes,
+    elapsed_since_overnight_open,
+    tag_sessions,
+    trading_dates,
+)
+
+__all__ = [
+    "DEFAULT_LOOKBACK",
+    "DEFAULT_MIN_RVOL",
+    "MIN_SESSIONS",
+    "SESSION_START",
+    "RvolError",
+    "RvolResult",
+    "cumulative_by_session",
+    "early_closes",
+    "half_days",
+    "time_of_day_rvol",
+]
+
+#: Extended hours open at 04:00 ET; by default volume is counted from there.
 SESSION_START = dt.time(4, 0)
-#: Overnight trading from 21:00 ET belongs to the next session (Massive bars include it since 2026-12-07).
-OVERNIGHT_LEAD = pd.Timedelta(hours=3)
 #: Fewer prior sessions than this and the baseline is noise.
 MIN_SESSIONS = 5
 
@@ -44,6 +71,8 @@ class RvolResult:
     rvol: float
     sessions: int
     half_days_skipped: tuple[dt.date, ...]
+    #: True when the window starts at the 21:00 ET overnight open, not 04:00 ET.
+    overnight: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -52,64 +81,83 @@ class RvolResult:
         return d
 
 
-def early_closes(year: int) -> set[dt.date]:
-    """NYSE 13:00 ET early closes: July 3, the day after Thanksgiving, and Christmas Eve.
-
-    July 3 and December 24 close early only Monday to Thursday; on a Friday they are the
-    observed holiday and the market is shut. A minute-bar heuristic can't find these: extended
-    hours still run to 17:00 ET on a half-day.
-    """
-    days = set()
-    for month, day in ((7, 3), (12, 24)):
-        d = dt.date(year, month, day)
-        if d.weekday() <= 3:
-            days.add(d)
-    nov1 = dt.date(year, 11, 1)
-    thanksgiving = nov1 + dt.timedelta(days=(3 - nov1.weekday()) % 7 + 21)
-    days.add(thanksgiving + dt.timedelta(days=1))
-    return days
-
-
 def half_days(sessions: list[dt.date]) -> set[dt.date]:
     """The early-close sessions among ``sessions``."""
     closes = set().union(*(early_closes(y) for y in {d.year for d in sessions})) if sessions else set()
     return {d for d in sessions if d in closes}
 
 
-def cumulative_by_session(bars: pd.DataFrame, cutoff: dt.time) -> pd.Series:
-    """Volume per session from 04:00 ET up to ``cutoff`` (bars that *start* before it)."""
+def cumulative_by_session(
+    bars: pd.DataFrame, cutoff: dt.time | pd.Timedelta, *, include_overnight: bool = False
+) -> pd.Series:
+    """Volume per trading date up to ``cutoff`` (bars that *start* before it).
+
+    By default the window is 04:00 ET to ``cutoff`` (a time of day), overnight bars left out. With
+    ``include_overnight`` it opens at 21:00 ET the evening before, and ``cutoff`` is the time elapsed
+    since then (see :func:`~tradekit.analysis.sessions.elapsed_since_overnight_open`).
+
+    A trading date counts as a session when it has bars between 04:00 and 20:00 ET. A session with
+    bars but none in the window traded zero shares there and is kept as 0. Sunday-evening overnight
+    bars belong to Monday, so they never make a Sunday session.
+    """
     if bars.empty:
         return pd.Series(dtype=float)
-    times = bars.index.time
-    window = bars[(times >= SESSION_START) & (times < cutoff)]
-    vol = window["volume"].groupby(window.index.date).sum()
-    # A session with bars but none inside the window traded zero shares there; keep it as 0.
-    # Sunday 21:00 bars are Monday's: counted as a Sunday, they would add a zero-volume session.
-    sessions = sorted(set((bars.index + OVERNIGHT_LEAD).date))
+    tagged = tag_sessions(bars)
+    in_day = tagged["session"].isin(EXTENDED_DAY)
+    sessions = sorted(set(tagged.loc[in_day, "trading_date"]))
+    if include_overnight:
+        elapsed = elapsed_since_overnight_open(tagged.index)
+        keep = (in_day | (tagged["session"] == OVERNIGHT)) & (elapsed < cutoff)
+    else:
+        times = pd.Series(tagged.index.time, index=tagged.index)
+        keep = in_day & (times >= SESSION_START) & (times < cutoff)
+    window = tagged[keep]
+    vol = window["volume"].groupby(window["trading_date"]).sum()
     return vol.reindex(sessions, fill_value=0.0).astype(float)
 
 
 def time_of_day_rvol(
-    bars: pd.DataFrame, as_of: dt.datetime, *, ticker: str = "", lookback: int = DEFAULT_LOOKBACK
+    bars: pd.DataFrame,
+    as_of: dt.datetime,
+    *,
+    ticker: str = "",
+    lookback: int = DEFAULT_LOOKBACK,
+    include_overnight: bool = False,
 ) -> RvolResult:
     """Today's volume to ``as_of`` over the mean of the same window across prior full sessions.
 
     ``bars`` are minute bars indexed by tz-aware New York time, extended hours included, covering
     today and enough history for ``lookback`` sessions. ``as_of`` must be New York time.
+
+    With ``include_overnight`` the window opens at 21:00 ET the evening before, "today" is the
+    trading date ``as_of`` belongs to (22:00 on a Wednesday counts toward Thursday), and only
+    sessions since overnight trading began (2026-12-07) make the baseline.
     """
-    cutoff = as_of.time()
-    if cutoff <= SESSION_START:
-        raise RvolError(f"{ticker}: {cutoff:%H:%M} ET is before the 04:00 ET session start")
-    today = as_of.date()
-    cum = cumulative_by_session(bars, cutoff)
+    if include_overnight:
+        stamp = pd.DatetimeIndex([pd.Timestamp(as_of)])
+        today = trading_dates(stamp)[0].date()
+        cutoff: dt.time | pd.Timedelta = elapsed_since_overnight_open(stamp)[0]
+        if cutoff <= pd.Timedelta(0):
+            raise RvolError(f"{ticker}: {as_of:%H:%M} ET is the overnight open; nothing has traded yet")
+        start_label = "21:00 ET the evening before"
+    else:
+        cutoff = as_of.time()
+        if cutoff <= SESSION_START:
+            raise RvolError(f"{ticker}: {cutoff:%H:%M} ET is before the 04:00 ET session start")
+        today = as_of.date()
+        start_label = "04:00 ET"
+    cum = cumulative_by_session(bars, cutoff, include_overnight=include_overnight)
     history = [d for d in cum.index if d < today]
+    if include_overnight:
+        history = [d for d in history if d >= OVERNIGHT_FIRST_SESSION]
     skipped = half_days(history)
     prior = [d for d in history if d not in skipped][-lookback:]
     if len(prior) < MIN_SESSIONS:
-        raise RvolError(f"{ticker}: only {len(prior)} prior full sessions (need {MIN_SESSIONS})")
+        since = f" since overnight trading began {OVERNIGHT_FIRST_SESSION}" if include_overnight else ""
+        raise RvolError(f"{ticker}: only {len(prior)} prior full sessions{since} (need {MIN_SESSIONS})")
     baseline = float(cum.loc[prior].mean())
     if baseline <= 0:
-        raise RvolError(f"{ticker}: no volume before {cutoff:%H:%M} ET in the last {len(prior)} sessions")
+        raise RvolError(f"{ticker}: no volume from {start_label} to {as_of:%H:%M} ET in the last {len(prior)} sessions")
     volume = float(cum.get(today, 0.0))
     return RvolResult(
         ticker=ticker,
@@ -119,4 +167,5 @@ def time_of_day_rvol(
         rvol=volume / baseline,
         sessions=len(prior),
         half_days_skipped=tuple(sorted(d for d in skipped if d >= prior[0])),
+        overnight=include_overnight,
     )
