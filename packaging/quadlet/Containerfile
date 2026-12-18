@@ -1,0 +1,12 @@
+# tradekit in a Fedora container, for the quadlet in this directory.
+#
+#   podman build -t localhost/tradekit:latest -f packaging/quadlet/Containerfile .
+#
+# Built from the working tree (run it from the repository root).
+FROM registry.fedoraproject.org/fedora:44
+
+RUN dnf -y install python3 python3-pip && dnf clean all
+COPY . /src
+RUN python3 -m pip install --no-cache-dir /src && rm -rf /src
+
+ENTRYPOINT ["tradekit"]

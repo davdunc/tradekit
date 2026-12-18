@@ -1,0 +1,15 @@
+[Unit]
+Description=tradekit daily put/call record (SPX, SPY) from Massive's option chain
+Documentation=https://github.com/davdunc/tradekit
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Reads MASSIVE_API_KEY from ~/.env or LifeOS's shared .env, like every other command.
+# Skips weekends and market holidays itself and exits 0; exits 1 if an underlying failed.
+ExecStart=/usr/bin/tradekit putcall record SPX SPY
+Nice=10
+
+[Install]
+WantedBy=default.target

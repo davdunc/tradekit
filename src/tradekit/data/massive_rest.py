@@ -34,6 +34,12 @@ logger = logging.getLogger(__name__)
 INDEX_UNDERLYINGS = {"SPX", "NDX", "RUT", "VIX", "XSP", "DJX"}
 
 
+def option_underlying(symbol: str) -> str:
+    """The snapshot path symbol: ``I:SPX`` for a cash index, the ticker otherwise."""
+    symbol = symbol.upper()
+    return f"I:{symbol}" if symbol in INDEX_UNDERLYINGS else symbol
+
+
 class MassiveError(RuntimeError):
     """A Massive request failed; the status and redacted URL are in the message."""
 
@@ -149,19 +155,10 @@ class MassiveREST:
         key isn't entitled; it is logged and raised like any other, never retried.
         """
         symbol = underlying.upper()
-        path_symbol = f"I:{symbol}" if symbol in INDEX_UNDERLYINGS else symbol
-        params: dict = {"limit": 250}
-        if expiration_lte is not None:
-            params["expiration_date.lte"] = expiration_lte.isoformat()
-        page = self._get(f"/v3/snapshot/options/{path_symbol}", params)
-        results = list(page.get("results") or [])
-        pages = 1
-        while page.get("next_url"):
-            if pages >= max_pages:
-                raise MassiveError("too-many-pages", f"{path_symbol}: more than {max_pages} pages; narrow --max-dte")
-            page = self._get_url(page["next_url"])
-            results.extend(page.get("results") or [])
-            pages += 1
+        path_symbol = option_underlying(symbol)
+        results, pages = self.option_snapshot(
+            symbol, expiration_lte=expiration_lte, max_pages=max_pages, hint="narrow --max-dte"
+        )
         chain = chain_from_snapshot(results)
         chain["pages"] = pages
         if chain["current_price"] is None:
@@ -179,6 +176,44 @@ class MassiveREST:
         else:
             chain["spot_source"] = "options snapshot"
         return chain
+
+    def option_snapshot(
+        self,
+        underlying: str,
+        *,
+        expiration_lte: dt.date | None = None,
+        max_pages: int = 200,
+        hint: str = "narrow the expirations",
+    ) -> tuple[list[dict], int]:
+        """Raw ``results`` of the option chain snapshot, every page, and how many pages it took.
+
+        ``GET /v3/snapshot/options/{underlying}`` at 250 contracts a page, following ``next_url``.
+        Cash indexes go under the ``I:`` prefix (SPX becomes ``I:SPX``; its results include SPXW).
+        Massive leaves out contracts that expired before today.
+        """
+        path_symbol = option_underlying(underlying)
+        params: dict = {"limit": 250}
+        if expiration_lte is not None:
+            params["expiration_date.lte"] = expiration_lte.isoformat()
+        page = self._get(f"/v3/snapshot/options/{path_symbol}", params)
+        results = list(page.get("results") or [])
+        pages = 1
+        while page.get("next_url"):
+            if pages >= max_pages:
+                raise MassiveError("too-many-pages", f"{path_symbol}: more than {max_pages} pages; {hint}")
+            page = self._get_url(page["next_url"])
+            results.extend(page.get("results") or [])
+            pages += 1
+        return results, pages
+
+    def market_holidays(self) -> list[dict]:
+        """Upcoming market holidays and early closes: ``GET /v1/marketstatus/upcoming``.
+
+        Each item has ``date``, ``exchange``, ``name``, ``status`` (``closed`` or ``early-close``)
+        and, for an early close, ``open``/``close``. Today is listed while it is still a holiday.
+        """
+        j = self._get("/v1/marketstatus/upcoming")
+        return list(j) if isinstance(j, list) else list(j.get("results") or [])
 
     def stock_price(self, ticker: str) -> tuple[float, dt.datetime | None]:
         """Latest price from the stock snapshot, and when it was taken.

@@ -3058,6 +3058,165 @@ def gex(ticker: str, max_dte: int, rate: float, chain_source: str, as_json: bool
         click.echo(format_markdown(result))
 
 
+# ----- putcall: daily put/call history from Massive's option chain -----
+
+#: SPX options trade to 16:15 ET and the Starter feed runs 15 minutes behind: before this the
+#: day's volume isn't final, so ``putcall record`` won't store it.
+PUTCALL_FINAL_AFTER = "16:30"
+
+
+@cli.group()
+def putcall():
+    """Daily put/call ratio (volume and open interest) from Massive, kept so the history builds up.
+
+    Massive's option snapshot has no open-interest history, so the only way to have one is to
+    record it each session. `putcall record` runs once after the close (the packaged timer does
+    it); `putcall show` prints the stored days with 5- and 10-day averages.
+    """
+
+
+@putcall.command("record")
+@click.argument("underlyings", nargs=-1)
+@click.option("--force", is_flag=True, help="Replace a row already stored for the session.")
+@click.option("--no-save", is_flag=True, help="Compute and print only; works at any time of day.")
+@click.option("--max-pages", type=int, default=400, show_default=True, help="Snapshot page cap (250 contracts a page).")
+@click.option("--json", "as_json", is_flag=True, help="Emit the rows as JSON.")
+def putcall_record(underlyings: tuple[str, ...], force: bool, no_save: bool, max_pages: int, as_json: bool):
+    """Record today's put/call row for each underlying (default: SPX SPY).
+
+    Skips weekends and market holidays (Massive's /v1/marketstatus/upcoming) and exits 0, so a
+    weekday timer needs no holiday calendar. Refuses to store before 16:30 ET, when the day's
+    volume isn't final, and refuses a snapshot whose session isn't today. A session already
+    stored is kept unless --force. Exits 1 if any underlying failed, so systemd shows the failure.
+    """
+    import datetime as dt
+    import json
+
+    from tradekit.analysis.putcall import PutCallError, compute_putcall
+    from tradekit.data import putcall_store
+    from tradekit.data.massive_rest import MassiveError, MassiveREST
+
+    symbols = [u.upper() for u in underlyings] or ["SPX", "SPY"]
+    now = now_et()
+    today = now.date()
+
+    try:
+        client = MassiveREST(app="tradekit-putcall")
+    except MassiveError as exc:
+        raise click.ClickException(f"set {env_var('massive_api_key')} in .env ({exc})") from exc
+
+    if not no_save:
+        if now.time() < dt.time.fromisoformat(PUTCALL_FINAL_AFTER):
+            raise click.ClickException(
+                f"it's {now:%H:%M} ET: the day's option volume isn't final until {PUTCALL_FINAL_AFTER} ET. "
+                "Use --no-save to look without storing."
+            )
+        closed = _closed_today(client, today)
+        if closed:
+            click.echo(f"{today}: {closed}; nothing to record.")
+            return
+
+    rows, failed = [], []
+    for symbol in symbols:
+        try:
+            results, pages = client.option_snapshot(symbol, max_pages=max_pages, hint="raise --max-pages")
+            row = compute_putcall(results, underlying=symbol)
+        except (MassiveError, PutCallError) as exc:
+            hint = " (this key's plan doesn't include options snapshots)" if getattr(exc, "status", None) == 403 else ""
+            click.echo(f"{symbol}: {exc}{hint}", err=True)
+            failed.append(symbol)
+            continue
+        row["pages"] = pages
+        row["source"] = "massive /v3/snapshot/options"
+        if not no_save:
+            if row["session_date"] != today.isoformat():
+                click.echo(
+                    f"{symbol}: the snapshot is for the {row['session_date']} session, not {today}; not stored.",
+                    err=True,
+                )
+                failed.append(symbol)
+                continue
+            row["stored"] = putcall_store.save(row, replace=force)
+        rows.append(row)
+
+    if as_json:
+        click.echo(json.dumps(rows, indent=2, default=str))
+    else:
+        for row in rows:
+            click.echo(_putcall_line(row))
+    if failed:
+        sys.exit(1)
+
+
+def _closed_today(client, today) -> str | None:
+    """Why the US market is closed today ("Saturday", "Christmas"), or None when it's open."""
+    if today.weekday() >= 5:
+        return str(today.strftime("%A"))
+    from tradekit.data.massive_rest import MassiveError
+
+    try:
+        holidays = client.market_holidays()
+    except MassiveError as exc:
+        # The session check below still refuses a stale holiday snapshot.
+        logger.warning("market holidays unavailable (%s); assuming open", exc)
+        return None
+    for h in holidays:
+        if h.get("date") == today.isoformat() and h.get("status") == "closed":
+            return f"market closed ({h.get('name') or 'holiday'})"
+    return None
+
+
+def _fmt_ratio(value) -> str:
+    return f"{value:.2f}" if value is not None else "n/a"
+
+
+def _putcall_line(row: dict) -> str:
+    stored = {True: "stored", False: "already stored, kept", None: "not saved"}[row.get("stored")]
+    return (
+        f"{row['underlying']} {row['session_date']}: volume P/C {_fmt_ratio(row['volume_ratio'])} "
+        f"({row['put_volume']:,} puts / {row['call_volume']:,} calls), "
+        f"OI P/C {_fmt_ratio(row['oi_ratio'])}; front expiry {row['front_expiry']} volume P/C "
+        f"{_fmt_ratio(row['front_volume_ratio'])}, OI P/C {_fmt_ratio(row['front_oi_ratio'])}. "
+        f"{row['contracts']:,} contracts, {stored}."
+    )
+
+
+@putcall.command("show")
+@click.argument("underlying", default="SPX")
+@click.option("--days", type=click.IntRange(min=1), default=20, show_default=True, help="Sessions to show.")
+@click.option("--json", "as_json", is_flag=True, help="Emit the rows (with the averages) as JSON.")
+def putcall_show(underlying: str, days: int, as_json: bool):
+    """Stored put/call history for UNDERLYING (default SPX), oldest first, with 5- and 10-day averages.
+
+    Open interest on each row is as of the prior session's close (OCC publishes it overnight).
+    """
+    import json
+
+    from tradekit.analysis.putcall import moving_average
+    from tradekit.data import putcall_store
+
+    # Read 9 extra sessions so the first shown row can carry a 10-day average.
+    rows = putcall_store.history(underlying, days=days + 9)
+    ratios = [r["volume_ratio"] for r in rows]
+    for row, ma5, ma10 in zip(rows, moving_average(ratios, 5), moving_average(ratios, 10), strict=True):
+        row["volume_ratio_ma5"], row["volume_ratio_ma10"] = ma5, ma10
+    rows = rows[-days:]
+    if as_json:
+        click.echo(json.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        click.echo(f"No {underlying.upper()} put/call rows stored yet. `tradekit putcall record` adds today's.")
+        return
+    click.echo("| Session | Vol P/C | 5d avg | 10d avg | OI P/C | Front exp | Front vol P/C |")
+    click.echo("|---|---|---|---|---|---|---|")
+    for r in rows:
+        click.echo(
+            f"| {r['session_date']} | {_fmt_ratio(r['volume_ratio'])} | {_fmt_ratio(r['volume_ratio_ma5'])} | "
+            f"{_fmt_ratio(r['volume_ratio_ma10'])} | {_fmt_ratio(r['oi_ratio'])} | {r['front_expiry']} | "
+            f"{_fmt_ratio(r['front_volume_ratio'])} |"
+        )
+
+
 @cli.command()
 @click.argument("ticker")
 @click.option(

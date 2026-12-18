@@ -1,0 +1,306 @@
+{
+ "pages": [
+  {
+   "status": "OK",
+   "request_id": "fixture-1",
+   "results": [
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 12000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797628499000000000
+     },
+     "details": {
+      "contract_type": "put",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-18",
+      "shares_per_contract": 100,
+      "strike_price": 6800,
+      "ticker": "O:SPXW261218P06800000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 30000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 10000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "call",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-18",
+      "shares_per_contract": 100,
+      "strike_price": 6800,
+      "ticker": "O:SPXW261218C06800000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 25000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 8000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "put",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-18",
+      "shares_per_contract": 100,
+      "strike_price": 6700,
+      "ticker": "O:SPXW261218P06700000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 20000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 6000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "call",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-18",
+      "shares_per_contract": 100,
+      "strike_price": 6900,
+      "ticker": "O:SPXW261218C06900000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 15000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 0.05,
+      "volume": 0
+     },
+     "details": {
+      "contract_type": "put",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-18",
+      "shares_per_contract": 100,
+      "strike_price": 200,
+      "ticker": "O:SPX261218P00200000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 16854,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    }
+   ],
+   "next_url": "https://massive.test/v3/snapshot/options/I:SPX?cursor=page2"
+  },
+  {
+   "status": "OK",
+   "request_id": "fixture-2",
+   "results": [
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 3000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "put",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-21",
+      "shares_per_contract": 100,
+      "strike_price": 6800,
+      "ticker": "O:SPXW261221P06800000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 9000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 4000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "call",
+      "exercise_style": "european",
+      "expiration_date": "2026-12-21",
+      "shares_per_contract": 100,
+      "strike_price": 6800,
+      "ticker": "O:SPXW261221C06800000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 11000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 2000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "put",
+      "exercise_style": "european",
+      "expiration_date": "2027-01-15",
+      "shares_per_contract": 100,
+      "strike_price": 6500,
+      "ticker": "O:SPX270115P06500000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 50000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    },
+    {
+     "day": {
+      "previous_close": 1.0,
+      "volume": 1000,
+      "close": 2.5,
+      "high": 3.0,
+      "low": 2.0,
+      "open": 2.2,
+      "vwap": 2.4,
+      "change": 1.5,
+      "change_percent": 150.0,
+      "last_updated": 1797611942725000000
+     },
+     "details": {
+      "contract_type": "call",
+      "exercise_style": "european",
+      "expiration_date": "2027-01-15",
+      "shares_per_contract": 100,
+      "strike_price": 7000,
+      "ticker": "O:SPX270115C07000000"
+     },
+     "greeks": {
+      "delta": 0.5,
+      "gamma": 0.001,
+      "theta": -1.0,
+      "vega": 2.0
+     },
+     "implied_volatility": 0.15,
+     "open_interest": 40000,
+     "underlying_asset": {
+      "ticker": "I:SPX"
+     }
+    }
+   ]
+  }
+ ]
+}

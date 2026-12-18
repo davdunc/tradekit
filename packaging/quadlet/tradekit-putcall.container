@@ -1,0 +1,36 @@
+# Podman quadlet: run `tradekit putcall record SPX SPY` in a container, started by
+# tradekit-putcall.timer. Use this or the packaged tradekit-putcall-daily.{service,timer},
+# not both: they write the same history.
+#
+# Install (rootless):
+#   podman build -t localhost/tradekit:latest -f packaging/quadlet/Containerfile .
+#   printf '%s' "$MASSIVE_API_KEY" | podman secret create massive_api_key -
+#   mkdir -p ~/.local/share/tradekit
+#   cp packaging/quadlet/tradekit-putcall.container ~/.config/containers/systemd/
+#   cp packaging/quadlet/tradekit-putcall.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now tradekit-putcall.timer
+
+[Unit]
+Description=tradekit daily put/call record (SPX, SPY), in a container
+Documentation=https://github.com/davdunc/tradekit
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/tradekit:latest
+ContainerName=tradekit-putcall
+Exec=putcall record SPX SPY
+# The key comes from a podman secret, never the unit file or the image.
+Secret=massive_api_key,type=env,target=MASSIVE_API_KEY
+# History lives on the host, in the same place a host install uses.
+Volume=%h/.local/share/tradekit:/data:Z
+Environment=TRADEKIT_DATA_DIR=/data
+Environment=TRADEKIT_STATE_DIR=/data/state
+Environment=TZ=America/New_York
+
+[Service]
+Type=oneshot
+# A one-shot run: no restart loop against the data feed.
+Restart=no
+TimeoutStartSec=10min
