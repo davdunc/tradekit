@@ -3106,15 +3106,16 @@ def putcall_record(underlyings: tuple[str, ...], force: bool, no_save: bool, max
         raise click.ClickException(f"set {env_var('massive_api_key')} in .env ({exc})") from exc
 
     if not no_save:
+        # A closed day comes first: a Persistent= catch-up run on a Saturday morning must exit 0.
+        closed = _closed_today(client, today)
+        if closed:
+            click.echo(f"{today}: {closed}; nothing to record.")
+            return
         if now.time() < dt.time.fromisoformat(PUTCALL_FINAL_AFTER):
             raise click.ClickException(
                 f"it's {now:%H:%M} ET: the day's option volume isn't final until {PUTCALL_FINAL_AFTER} ET. "
                 "Use --no-save to look without storing."
             )
-        closed = _closed_today(client, today)
-        if closed:
-            click.echo(f"{today}: {closed}; nothing to record.")
-            return
 
     rows, failed = [], []
     for symbol in symbols:

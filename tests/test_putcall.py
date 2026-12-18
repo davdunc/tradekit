@@ -192,6 +192,12 @@ def test_weekends_and_holidays_are_skipped_without_failing(monkeypatch, isolated
     assert closed.exit_code == 0 and "market closed (Christmas)" in closed.output
 
 
+def test_a_catch_up_run_on_a_closed_morning_exits_0(monkeypatch, isolated_db):
+    saturday_morning = dt.datetime(2026, 12, 19, 9, 5, tzinfo=ET)  # Persistent= catch-up of Friday's run
+    result = run(monkeypatch, ["record"], now=saturday_morning)
+    assert result.exit_code == 0 and "Saturday; nothing to record" in result.output
+
+
 def test_a_stale_snapshot_is_not_stored_under_today(monkeypatch, isolated_db):
     monday = dt.datetime(2026, 12, 21, 17, 20, tzinfo=ET)  # snapshot still shows Friday's session
     result = run(monkeypatch, ["record", "SPX"], now=monday)
