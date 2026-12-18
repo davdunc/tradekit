@@ -82,6 +82,10 @@ def test_gap_pct_is_none_without_both_prices():
     assert gap_pct(None, 100.0) is None and gap_pct(105.0, None) is None and gap_pct(105.0, 0) is None
 
 
+def test_gap_pct_reports_a_zero_price_instead_of_hiding_it():
+    assert gap_pct(0.0, 100.0) == -100.0
+
+
 # --- MassiveProvider.get_premarket ------------------------------------------------------------
 
 FRI_0815 = dt.datetime(2026, 12, 18, 8, 15, tzinfo=NY)

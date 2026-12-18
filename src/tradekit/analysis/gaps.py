@@ -76,6 +76,6 @@ def gap_references(bars: pd.DataFrame, trading_date: dt.date) -> GapReferences:
 
 def gap_pct(price: float | None, reference: float | None) -> float | None:
     """Percent move from ``reference`` to ``price``, rounded to 2 places; None if either is missing."""
-    if not price or not reference:
+    if price is None or not reference:
         return None
     return round((price - reference) / reference * 100, 2)
