@@ -132,6 +132,16 @@ missing value as `n/a`, and filters exclude it on purpose. In a DataFrame, `None
 becomes `NaN`, which is truthy, so `x or fallback` is the wrong guard: test with
 `pd.isna`. `tests/test_premarket_contract.py` checks every provider and consumer.
 
+**The trading day is 23 hours; name the session and the reference.** Since the
+2026-12-07 session, overnight trading runs 21:00-04:00 ET and Massive's minute
+bars include it. `analysis/sessions.py` tags each bar (`overnight`, `premarket`,
+`regular`, `after_hours`, `pause`, `closed`) and its trading date by New York wall
+clock; 21:00 and later belongs to the next trading date. Time-of-day RVOL still
+counts from 04:00 ET and leaves overnight bars out unless the caller asks for
+`include_overnight`, whose baseline uses only sessions since 2026-12-07. A gap
+names its reference (`analysis/gaps.py`): the 16:00 ET close by default, or the
+20:00 ET after-hours close, or the 04:00 ET overnight handoff.
+
 **`get_history` cannot serve an explicit historical date — see G9.** It takes only
 a relative `period` anchored to `datetime.now()`. A caller that needs bars for one
 specific past date (not "the last N days") cannot use the provider layer at all

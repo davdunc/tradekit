@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Session tags for the 23-hour trading day** (`tradekit.analysis.sessions`). Each bar gets its session
+  (`overnight` 21:00-04:00 ET, `premarket`, `regular`, `after_hours`, `pause` 20:00-21:00, `closed`) and
+  its trading date, by New York wall clock, so daylight saving needs no special case. Early closes end
+  the regular session at 13:00.
+- `tradekit rvol --include-overnight`: count volume from the 21:00 ET overnight open the evening before,
+  against a baseline of sessions since 2026-12-07 only. Without it, RVOL is unchanged: 04:00 ET to the
+  cutoff, overnight bars left out, so a baseline reaching back before 2026-12-07 still compares like
+  with like. JSON output and `RvolResult` carry `overnight`.
+- **Gap references** (`tradekit.analysis.gaps`). Massive premarket rows now also carry `ref_after_hours`
+  (last trade before 20:00 ET in the previous session), `ref_handoff` (last overnight trade before
+  04:00 ET), `overnight_volume`, `gap_close_pct`, `gap_after_hours_pct`, `gap_handoff_pct` and `gap_ref`.
+- `tradekit scan --gap-from close|after_hours|handoff` and the `screener.gap_reference` setting choose
+  what `gap_pct` is measured from (Massive only). The default is still `close`, the official 16:00 ET
+  close from the snapshot. A missing handoff or after-hours price falls back to the close, and
+  `gap_ref` says so.
+
+### Changed
+
+- Massive premarket requests one week of minute bars instead of today's, to reach the previous
+  session's after-hours close. Still one request per ticker.
+- RVOL groups bars by trading date and counts a date as a session only when it traded between 04:00 and
+  20:00 ET.
+
 ## [0.7.1] — 2026-12-14
 
 ### Fixed

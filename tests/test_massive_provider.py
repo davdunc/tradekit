@@ -127,7 +127,8 @@ def test_premarket_bars_requested_for_today_and_summed(monkeypatch):
     data = p.get_premarket("AAPL")
     assert (data["pre_price"], data["pre_volume"], data["pre_bars"]) == (347.0, 6000, 3)
     assert data["gap_pct"] == round((347.0 - 349.21) / 349.21 * 100, 2)
-    assert any("/range/1/minute/2026-11-20/2026-11-20" in c for c in calls)
+    # One request back to the previous session too: its after-hours close is a gap reference.
+    assert any("/range/1/minute/2026-11-13/2026-11-20" in c for c in calls)
 
 
 def test_saturday_has_no_premarket_and_makes_no_bars_request(monkeypatch):

@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from tradekit.analysis.rvol import DEFAULT_LOOKBACK, RvolError, RvolResult, time_of_day_rvol
+from tradekit.analysis.sessions import trading_dates
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +21,32 @@ logger = logging.getLogger(__name__)
 HISTORY_DAYS = 45
 
 
-def fetch_rvol(client: Any, ticker: str, as_of: dt.datetime, lookback: int = DEFAULT_LOOKBACK) -> RvolResult:
-    """One minute-bar request per ticker (``MassiveREST.aggs`` follows pagination)."""
-    bars = client.aggs(ticker, 1, "minute", as_of.date() - dt.timedelta(days=HISTORY_DAYS), as_of.date())
-    return time_of_day_rvol(bars, as_of, ticker=ticker, lookback=lookback)
+def fetch_rvol(
+    client: Any,
+    ticker: str,
+    as_of: dt.datetime,
+    lookback: int = DEFAULT_LOOKBACK,
+    *,
+    include_overnight: bool = False,
+) -> RvolResult:
+    """One minute-bar request per ticker (``MassiveREST.aggs`` follows pagination).
+
+    Massive's minute-bar date range runs by trading date, so the range ends on the trading date
+    ``as_of`` belongs to: after 21:00 ET that is tomorrow, whose overnight bars have started.
+    """
+    end = trading_dates(pd.DatetimeIndex([pd.Timestamp(as_of)]))[0].date()
+    bars = client.aggs(ticker, 1, "minute", as_of.date() - dt.timedelta(days=HISTORY_DAYS), end)
+    return time_of_day_rvol(bars, as_of, ticker=ticker, lookback=lookback, include_overnight=include_overnight)
 
 
 def apply_rvol_gate(
-    df: pd.DataFrame, client: Any, as_of: dt.datetime, min_rvol: float, lookback: int = DEFAULT_LOOKBACK
+    df: pd.DataFrame,
+    client: Any,
+    as_of: dt.datetime,
+    min_rvol: float,
+    lookback: int = DEFAULT_LOOKBACK,
+    *,
+    include_overnight: bool = False,
 ) -> pd.DataFrame:
     """Add an ``rvol`` column, drop names under ``min_rvol``, sort by RVOL then |gap|.
 
@@ -40,7 +59,7 @@ def apply_rvol_gate(
     values: list[float | None] = []
     for ticker in df["ticker"]:
         try:
-            values.append(fetch_rvol(client, ticker, as_of, lookback).rvol)
+            values.append(fetch_rvol(client, ticker, as_of, lookback, include_overnight=include_overnight).rvol)
         except (RvolError, MassiveError) as exc:
             logger.warning("RVOL unavailable, gated out: %s", exc)
             values.append(None)

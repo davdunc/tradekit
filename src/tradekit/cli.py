@@ -36,14 +36,17 @@ source_option = click.option(
 )
 
 
-def get_provider(source: str | None = None):
-    """Return the appropriate data provider based on source name."""
+def get_provider(source: str | None = None, gap_reference: str | None = None):
+    """Return the appropriate data provider based on source name.
+
+    ``gap_reference`` (Massive only) overrides ``screener.gap_reference`` from the settings.
+    """
     settings = get_settings()
     source = source or settings.data_source
     if source == "massive":
         from tradekit.data.massive import MassiveProvider
 
-        return MassiveProvider()
+        return MassiveProvider(gap_reference=gap_reference or settings.screener.gap_reference)
     elif source == "finviz":
         from tradekit.data.finviz_elite import FinvizEliteProvider
 
@@ -138,6 +141,14 @@ def cli(verbose: bool):
     default=None,
     help="In-play gate: drop names under this time-of-day RVOL (Massive minute bars), rank by RVOL then gap.",
 )
+@click.option(
+    "--gap-from",
+    "gap_from",
+    type=click.Choice(["close", "after_hours", "handoff"], case_sensitive=False),
+    default=None,
+    help="Massive only: measure the gap from the 16:00 ET close (default), the 20:00 ET after-hours close, "
+    "or the 04:00 ET overnight handoff.",
+)
 @source_option
 def scan(
     preset: str,
@@ -145,17 +156,19 @@ def scan(
     min_volume: int | None,
     max_price: float | None,
     min_rvol: float | None,
+    gap_from: str | None,
     source: str | None,
 ):
     """Run the pre-market stock scanner.
 
-    With --min-rvol, volume comes first: a gap on normal volume is not in play.
+    With --min-rvol, volume comes first: a gap on normal volume is not in play. With Massive, the gap
+    is measured from the previous 16:00 ET close unless --gap-from says otherwise.
     """
     from tradekit.reports.terminal import print_scan_results
     from tradekit.screener.premarket import scan_premarket
 
     settings = get_settings()
-    provider = get_provider(source)
+    provider = get_provider(source, gap_reference=gap_from.lower() if gap_from else None)
 
     # Apply CLI overrides to screener settings
     if min_gap is not None:
@@ -177,6 +190,16 @@ def scan(
             raise click.ClickException(f"--min-rvol needs Massive minute bars: {exc}") from exc
         df = apply_rvol_gate(df, client, now_et(), min_rvol)
     print_scan_results(df)
+    if not df.empty and "gap_ref" in df.columns:
+        used = df["gap_ref"].value_counts().to_dict()
+        if set(used) != {"close"}:
+            labels = {
+                "close": "16:00 ET close",
+                "after_hours": "20:00 ET after-hours close",
+                "handoff": "04:00 ET handoff",
+            }
+            parts = ", ".join(f"{labels.get(k, k)} for {v}" for k, v in used.items())
+            console.print(f"[dim]Gap% measured from: {parts}[/dim]")
 
     if not df.empty:
         tickers = df["ticker"].tolist()
@@ -192,12 +215,19 @@ def scan(
 @click.option("--lookback", type=int, default=20, show_default=True, help="Prior full sessions in the baseline.")
 @click.option("--min", "min_rvol", type=float, default=2.0, show_default=True, help="In-play threshold.")
 @click.option("--gate", is_flag=True, help="Exit 1 if any ticker is under --min or unavailable.")
+@click.option(
+    "--include-overnight",
+    is_flag=True,
+    help="Count from the 21:00 ET overnight open the evening before, against sessions since 2026-12-07.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Emit JSON.")
-def rvol(tickers, at_time, on_date, lookback, min_rvol, gate, as_json):
+def rvol(tickers, at_time, on_date, lookback, min_rvol, gate, include_overnight, as_json):
     """Time-of-day RVOL: volume from 04:00 ET to now vs the same window over prior sessions.
 
     Half-days (the July 3, post-Thanksgiving and Christmas Eve early closes) are left out of the
     baseline. In-play is volume first, then the gap, then the catalyst.
+
+    Overnight trading (21:00-04:00 ET, since 2026-12-07) is left out unless --include-overnight.
     """
     import datetime as dt
     import json
@@ -226,7 +256,7 @@ def rvol(tickers, at_time, on_date, lookback, min_rvol, gate, as_json):
     rows, failed = [], False
     for t in (x.upper() for x in tickers):
         try:
-            r = fetch_rvol(client, t, as_of, lookback)
+            r = fetch_rvol(client, t, as_of, lookback, include_overnight=include_overnight)
             ok = r.rvol >= min_rvol
             rows.append({**r.to_dict(), "pass": ok})
         except (RvolError, MassiveError) as exc:
@@ -235,9 +265,13 @@ def rvol(tickers, at_time, on_date, lookback, min_rvol, gate, as_json):
         failed |= not ok
 
     if as_json:
-        click.echo(json.dumps({"as_of": as_of.isoformat(), "min_rvol": min_rvol, "results": rows}, indent=2))
+        payload = {"as_of": as_of.isoformat(), "min_rvol": min_rvol, "overnight": include_overnight, "results": rows}
+        click.echo(json.dumps(payload, indent=2))
     else:
-        click.echo(f"RVOL to {as_of:%Y-%m-%d %H:%M} ET vs {lookback} prior full sessions · gate {min_rvol:.1f}")
+        start = "21:00 ET overnight open" if include_overnight else "04:00 ET"
+        click.echo(
+            f"RVOL from {start} to {as_of:%Y-%m-%d %H:%M} ET vs {lookback} prior full sessions · gate {min_rvol:.1f}"
+        )
         for r in rows:
             if "error" in r:
                 click.echo(f"  {r['ticker']:<6} UNAVAILABLE ({r['error']})")
