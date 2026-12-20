@@ -153,9 +153,13 @@ def test_premarket_bars_keep_only_todays_window():
 
 
 def test_no_key_is_a_clear_error(monkeypatch):
+    from tradekit import config
     from tradekit.config import DataSettings
 
+    # Both .env readers off: pydantic's env_file, and the chain the deprecated-alias lookup reads
+    # (POLYGON_API_KEY). Without the second, a key in the developer's own ~/.claude/.env leaks in.
     monkeypatch.setitem(DataSettings.model_config, "env_file", [])
+    monkeypatch.setattr(config, "env_file_candidates", lambda: [])
     for name in ("MASSIVE_API_KEY", "POLYGON_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(massive_rest.MassiveError, match="MASSIVE_API_KEY not set"):

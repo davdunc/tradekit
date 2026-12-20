@@ -3017,6 +3017,9 @@ def gex(ticker: str, max_dte: int, rate: float, chain_source: str, as_json: bool
 
     from tradekit.analysis.gex import GEXError, compute_gex, format_markdown, to_dict
 
+    # One clock for the fetch window and the expiry cut: compute_gex used to read the wall clock
+    # itself, so the two could disagree (and the CLI tests, which pin now_et, broke after Dec 4).
+    now = now_et()
     if chain_source.lower() == "cboe":
         from tradekit.data.cboe import CBOEError, fetch_cboe_chain
 
@@ -3033,7 +3036,7 @@ def gex(ticker: str, max_dte: int, rate: float, chain_source: str, as_json: bool
         try:
             client = MassiveREST()
             # Ask only for the window compute_gex will use: fewer pages, same answer.
-            chain = client.option_chain(ticker, expiration_lte=now_et().date() + dt.timedelta(days=max_dte))
+            chain = client.option_chain(ticker, expiration_lte=now.date() + dt.timedelta(days=max_dte))
         except MassiveError as exc:
             if exc.status == "no-key":
                 hint = f"set {env_var('massive_api_key')} in .env"
@@ -3045,7 +3048,7 @@ def gex(ticker: str, max_dte: int, rate: float, chain_source: str, as_json: bool
         source = _massive_source(chain)
 
     try:
-        result = compute_gex(chain, ticker=ticker, max_dte=max_dte, rate=rate)
+        result = compute_gex(chain, ticker=ticker, max_dte=max_dte, rate=rate, now=now)
     except GEXError as exc:
         raise click.ClickException(str(exc)) from exc
     result["source"] = source
