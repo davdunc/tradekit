@@ -201,6 +201,33 @@ def test_old_names_run_and_log_at_warn_level(env_files, capfd):
     env_files(shared_lines=["MASSIVE_S3_ACCESS_KEY=ak", "MASSIVE_S3_SECRET_KEY=sk"])
     data, _ = settings()
     assert (data.backtest_access_key, data.backtest_secret_key) == ("ak", "sk")
-    err = capfd.readouterr().err.splitlines()
-    assert "[WARN] MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env" in err
-    assert "[WARN] MASSIVE_S3_SECRET_KEY is deprecated: rename it to BACKTEST_SECRET_KEY in .env" in err
+    err = [line for line in capfd.readouterr().err.splitlines() if line.strip()]
+    # Exactly these two lines: a missing one (warn-once state leaking in from another test) or an
+    # extra one (a spurious notice) both fail here, where a membership check would pass.
+    assert sorted(err) == [
+        "[WARN] MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env",
+        "[WARN] MASSIVE_S3_SECRET_KEY is deprecated: rename it to BACKTEST_SECRET_KEY in .env",
+    ]
+
+
+def test_each_test_starts_with_no_aliases_warned(env_files):
+    """The fixture's isolation, asserted: warn-once state from an earlier test can't hide a notice."""
+    assert config._warned_aliases == set()
+
+
+def test_a_blank_canonical_line_does_not_hide_the_old_name(env_files):
+    """``.env.example`` ships ``BACKTEST_ACCESS_KEY=``: blank is not a value, so the old key still applies."""
+    env_files(project_lines=["BACKTEST_ACCESS_KEY="], shared_lines=["MASSIVE_S3_ACCESS_KEY=ak"])
+    data, warned = settings()
+    assert data.backtest_access_key == "ak"
+    assert warned == ["MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env"]
+
+
+def test_an_explicit_falsy_canonical_value_beats_the_old_name(env_files, monkeypatch):
+    """Amazon Q on #71: truthiness let a deprecated name override an explicit canonical ``0``."""
+    monkeypatch.setitem(config.ENV_ALIASES, "das_port", ("OLD_DAS_PORT",))
+    monkeypatch.delenv("DAS_PORT", raising=False)
+    monkeypatch.delenv("OLD_DAS_PORT", raising=False)
+    env_files(shared_lines=["DAS_PORT=0", "OLD_DAS_PORT=9910"])
+    data, warned = settings()
+    assert data.das_port == 0 and warned == []

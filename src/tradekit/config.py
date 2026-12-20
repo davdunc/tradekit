@@ -161,6 +161,11 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
 _warned_aliases: set[str] = set()
 
 
+def _is_blank(value: object) -> bool:
+    """``None`` or an empty / whitespace-only string. ``0`` and ``"0"`` are values, not blanks."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def env_value(name: str) -> str:
     """``name`` from the process environment, else from the .env chain, with pydantic's precedence.
 
@@ -240,9 +245,14 @@ class DataSettings(BaseSettings):
 
         A field with a default (``backtest_endpoint``) counts as unset unless its own variable set
         it, so a deprecated name still overrides the default instead of being silently ignored.
+
+        A canonical value that was set explicitly always wins, whatever it is: ``0`` or ``"0"`` is
+        a value, so the test is "was it set and not blank", never truthiness. A *blank* canonical
+        line (``BACKTEST_ACCESS_KEY=``, as ``.env.example`` ships it) is not a value: it must not
+        hide a deprecated name that still holds the real key, or the keys silently come back empty.
         """
         for field, aliases in ENV_ALIASES.items():
-            if getattr(self, field) and field in self.model_fields_set:
+            if field in self.model_fields_set and not _is_blank(getattr(self, field)):
                 continue
             for alias in aliases:
                 value = env_value(alias)
