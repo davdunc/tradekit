@@ -30,6 +30,7 @@ def _export() -> pd.DataFrame:
             "Price": [50.0, 40.0, 30.0, 20.0, 25.0, 1.5, 60.0],
             "Change": ["1.20%", "-0.50%", "0.00%", "2.00%", "0.10%", "3.00%", "0.40%"],
             "52-Week High": ["0.00%", "-1.25%", "-5.00%", "-7.50%", "-2.00%", "-1.00%", "-"],
+            "52-Week Low": ["50.00%", "25.00%", "20.00%", "10.00%", "-", "200.00%", "30.00%"],
             "Average Volume": [900.0, 1500.0, 600.0, 800.0, 40.0, 2000.0, 900.0],
             "Relative Volume": [1.3, 0.8, 1.0, 2.1, 0.5, 1.1, 0.9],
         }
@@ -90,13 +91,50 @@ def test_scan_near_high_normalizes_columns_and_units(elite):
     df = premarket.scan_near_high(5.0, min_price=2.0, min_avg_volume=500_000)
     assert elite["filters"] == "ta_highlow52w_b0to5h,ind_stocksonly,sh_price_o1"
     assert "high_52w" in elite["cols"]
-    assert list(df.columns) == list(premarket.NEAR_HIGH_COLUMNS.values())
+    assert list(df.columns) == premarket.NEAR_HIGH_OUTPUT
     first = df.iloc[0]
     assert first["ticker"] == "ATH"
     assert first["off_high_pct"] == 0.0
     assert first["change_pct"] == 1.2
     assert first["avg_volume"] == 900_000  # export reports thousands
     assert first["market_cap_m"] == 1000.5  # stays in millions
+
+
+def test_scan_near_high_asks_finviz_for_both_distances(elite):
+    premarket.scan_near_high(5.0)
+    assert {"high_52w", "low_52w"} <= set(elite["cols"])
+
+
+def test_scan_near_high_derives_the_52_week_high_and_low_prices(elite):
+    df = premarket.scan_near_high(5.0).set_index("ticker")
+    # ATH: $50 at the high, 50% above the low -> high $50.00, low $50 / 1.5.
+    assert df.loc["ATH", "high_52w"] == 50.0
+    assert df.loc["ATH", "low_52w"] == 33.33
+    # NEAR: $40 is 1.25% under the high and 25% over the low.
+    assert df.loc["NEAR", "high_52w"] == 40.51
+    assert df.loc["NEAR", "low_52w"] == 32.0
+    assert df.loc["NEAR", "off_low_pct"] == 25.0
+
+
+def test_a_blank_low_distance_gives_no_low_price_not_zero(elite):
+    df = premarket.scan_near_high(5.0).set_index("ticker")
+    assert pd.isna(df.loc["THIN", "low_52w"])
+    assert pd.isna(df.loc["THIN", "off_low_pct"])
+    assert df.loc["THIN", "high_52w"] == 25.51  # the high is still known: $25 is 2% under it
+
+
+def test_level_from_distance_inverts_finvizs_percentage():
+    price = pd.Series([196.18, 10.0, 10.0])
+    distance = pd.Series([-0.49, 100.0, None])
+    out = premarket.level_from_distance(price, distance)
+    assert out.iloc[0] == 197.15  # 196.18 / 0.9951
+    assert out.iloc[1] == 5.0
+    assert pd.isna(out.iloc[2])
+
+
+def test_cli_json_carries_the_high_and_low_prices(elite):
+    first = json.loads(_run(["--near-high", "5", "--json"]).stdout)["results"][0]
+    assert (first["ticker"], first["high_52w"], first["low_52w"]) == ("ATH", 50.0, 33.33)
 
 
 def test_scan_near_high_without_elite_is_an_error_not_an_empty_list(monkeypatch):

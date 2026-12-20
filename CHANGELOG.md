@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the large caps.
   - `--min-gap` and `--min-rvol` are gap-scan options and are usage errors with `--near-high`.
   - `--json` emits the contract in `docs/output-schema.md` ("52-week-high scan").
+  - Each row carries the 52-week high and low **prices** (`high_52w`, `low_52w`), derived
+    from the price and Finviz's distances (codes 57 and 58), beside `off_high_pct` and
+    `off_low_pct`. The terminal table shows them as "52W High" and "52W Low".
   - It needs `FINVIZ_AUTH_TOKEN`. Without it the scan exits with an error rather than an
     empty list.
 

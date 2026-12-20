@@ -334,6 +334,7 @@ class FinvizEliteProvider:
         "price",
         "change",
         "high_52w",
+        "low_52w",
         "avg_vol",
         "rvol",
     ]

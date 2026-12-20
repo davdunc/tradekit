@@ -34,6 +34,11 @@ def _format_volume(vol: int | float) -> str:
     return str(int(vol))
 
 
+def _format_level(value) -> str:
+    """A 52-week high/low price, or ``-`` when Finviz gave no distance to derive it from."""
+    return "-" if value is None or pd.isna(value) else f"${value:.2f}"
+
+
 def print_near_high_results(df: pd.DataFrame, within_pct: float):
     """Print ``scan --near-high`` results: closest to the 52-week high first."""
     title = f"Within {within_pct:g}% of 52-Week High"
@@ -49,6 +54,8 @@ def print_near_high_results(df: pd.DataFrame, within_pct: float):
     table.add_column("Price", justify="right", width=9)
     table.add_column("Chg%", justify="right", width=7)
     table.add_column("Off High", justify="right", width=8)
+    table.add_column("52W High", justify="right", width=9)
+    table.add_column("52W Low", justify="right", width=9)
     table.add_column("Avg Vol", justify="right", width=8)
     table.add_column("RVOL", justify="right", width=5)
 
@@ -68,6 +75,8 @@ def print_near_high_results(df: pd.DataFrame, within_pct: float):
             f"${row.get('price', 0):.2f}",
             change_text,
             Text(f"{off:.2f}%", style="bold green" if off >= 0 else "white"),
+            _format_level(row.get("high_52w")),
+            _format_level(row.get("low_52w")),
             _format_volume(row.get("avg_volume", 0)),
             "-" if pd.isna(rvol) else f"{rvol:.2f}",
         )

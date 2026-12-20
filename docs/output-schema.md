@@ -356,6 +356,9 @@ first. The data comes from one Finviz Elite export (#69).
       "price": 196.18,
       "change_pct": -0.34,
       "off_high_pct": -0.49,
+      "high_52w": 197.15,
+      "off_low_pct": 38.2,
+      "low_52w": 141.95,
       "market_cap_m": 21388.66,
       "avg_volume": 1234000,
       "rvol": 0.77
@@ -368,6 +371,10 @@ first. The data comes from one Finviz Elite export (#69).
 - `off_high_pct` is the percentage distance from the 52-week high: always `<= 0`, and `0` means
   at the high. `results` is sorted by it, highest first. Rows without a value are dropped,
   never reported as 0.
+- `high_52w` and `low_52w` are the 52-week high and low **prices**, derived from `price` and the
+  two distances. Finviz reports `(price - level) / level * 100`, so
+  `level = price / (1 + distance / 100)`, rounded to cents. `off_low_pct` is the distance above the 52-week low
+  (`>= 0`). A missing distance gives `null` for its price, never 0.
 - `change_pct` is today's change in percent (`-0.34` = −0.34%), not a fraction.
 - `avg_volume` is in **shares**. The export reports thousands, and tradekit converts them.
   `market_cap_m` stays in **millions**, as exported.
