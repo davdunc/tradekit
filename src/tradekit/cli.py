@@ -138,6 +138,15 @@ def cli(verbose: bool):
     default=None,
     help="In-play gate: drop names under this time-of-day RVOL (Massive minute bars), rank by RVOL then gap.",
 )
+@click.option(
+    "--near-high",
+    "near_high",
+    type=click.FloatRange(0, 10, min_open=True),
+    default=None,
+    metavar="PCT",
+    help="Instead of gappers: every stock within PCT% (max 10) of its 52-week high. Needs Finviz Elite.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON (with --near-high).")
 @source_option
 def scan(
     preset: str,
@@ -145,12 +154,23 @@ def scan(
     min_volume: int | None,
     max_price: float | None,
     min_rvol: float | None,
+    near_high: float | None,
+    as_json: bool,
     source: str | None,
 ):
     """Run the pre-market stock scanner.
 
     With --min-rvol, volume comes first: a gap on normal volume is not in play.
+
+    With --near-high PCT it lists every stock within PCT% of its 52-week high instead,
+    closest first, from one Finviz Elite export.
     """
+    if near_high is not None:
+        _scan_near_high(near_high, min_gap, min_volume, max_price, min_rvol, as_json)
+        return
+    if as_json:
+        raise click.UsageError("--json is only available with --near-high")
+
     from tradekit.reports.terminal import print_scan_results
     from tradekit.screener.premarket import scan_premarket
 
@@ -181,6 +201,128 @@ def scan(
     if not df.empty:
         tickers = df["ticker"].tolist()
         console.print(f"\n[dim]Tickers: {', '.join(tickers)}[/dim]")
+
+
+def _scan_near_high(
+    within_pct: float,
+    min_gap: float | None,
+    min_volume: int | None,
+    max_price: float | None,
+    min_rvol: float | None,
+    as_json: bool,
+) -> None:
+    """``scan --near-high``: stocks within ``within_pct`` % of their 52-week high (#69)."""
+    import json
+
+    from tradekit.screener.premarket import NearHighUnavailable, scan_near_high
+
+    if min_gap is not None:
+        raise click.UsageError("--min-gap is a gap-scan filter; it doesn't apply with --near-high")
+    if min_rvol is not None:
+        raise click.UsageError("--min-rvol is a gap-scan gate; it doesn't apply with --near-high")
+    screener = get_settings().screener
+    # --max-price only when given: the gap scan's default cap would silently drop the large caps.
+    min_avg_volume = min_volume if min_volume is not None else screener.min_avg_volume
+    try:
+        df = scan_near_high(
+            within_pct, min_price=screener.min_price, max_price=max_price, min_avg_volume=min_avg_volume
+        )
+    except NearHighUnavailable as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        records = json.loads(df.to_json(orient="records"))
+        payload = {
+            "within_pct": within_pct,
+            "min_price": screener.min_price,
+            "max_price": max_price,
+            "min_avg_volume": min_avg_volume,
+            "count": len(records),
+            "results": records,
+            "source": "finviz elite",
+        }
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    from tradekit.reports.terminal import print_near_high_results
+
+    print_near_high_results(df, within_pct)
+    if not df.empty:
+        console.print(f"\n[dim]Tickers: {', '.join(df['ticker'].tolist())}[/dim]")
+
+
+@cli.command("finviz-export")
+@click.argument("ticker")
+@click.option(
+    "--view",
+    type=click.Choice(["history", "options", "filings", "short-interest", "statements"]),
+    default="history",
+    show_default=True,
+    help="What to export: price history, options chain, latest filings, short interest or statements.",
+)
+@click.option(
+    "--timeframe",
+    "-p",
+    type=click.Choice(["d", "w", "m", "i1", "i2", "i3", "i5", "i10", "i15", "i30", "h", "h2", "h4"]),
+    default=None,
+    help="Price-history bars: d, w, m, i1-i30 minutes, h/h2/h4 hours. Default: Finviz's daily.",
+)
+@click.option(
+    "--range",
+    "-r",
+    "date_range",
+    type=click.Choice(["d1", "d5", "m1", "m3", "m6", "ytd", "y1", "y2", "y5", "max"]),
+    default=None,
+    help="Price-history window, e.g. ytd or y1. Default: all available history.",
+)
+@click.option(
+    "--out", "out_path", type=click.Path(dir_okay=False, path_type=Path), default=None, help="Write CSV here."
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON records instead of CSV.")
+def finviz_export(
+    ticker: str, view: str, timeframe: str | None, date_range: str | None, out_path: Path | None, as_json: bool
+):
+    """One ticker's Finviz Elite export (/export/stock): history, options, filings, short interest, statements.
+
+    CSV on stdout by default (--out writes a file, --json emits records). Headers are Finviz's own.
+
+    Finviz quietly swaps a bad request for other data (an unknown view or timeframe returns
+    price history or daily bars), so tradekit refuses those before asking: one ticker only,
+    and --timeframe / --range with the history view only. Needs FINVIZ_AUTH_TOKEN.
+    """
+    import json
+
+    import requests
+
+    from tradekit.data.finviz_elite import FinvizEliteConfig, FinvizEliteProvider
+    from tradekit.data.finviz_stock_export import StockExportFallback, stock_export_params
+
+    try:
+        stock_export_params(ticker, view=view, timeframe=timeframe, date_range=date_range)
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+    if as_json and out_path is not None:
+        raise click.UsageError("--out writes CSV; use --json without --out and redirect stdout")
+    cfg = FinvizEliteConfig.from_env()
+    if cfg is None:
+        raise click.ClickException("finviz-export needs Finviz Elite: set FINVIZ_AUTH_TOKEN in the shared .env")
+    try:
+        df = FinvizEliteProvider(cfg).get_stock_export(ticker, view=view, timeframe=timeframe, date_range=date_range)
+    except StockExportFallback as exc:
+        raise click.ClickException(str(exc)) from exc
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "error"
+        raise click.ClickException(f"Finviz refused the {view} export for {ticker.upper()} (HTTP {status})") from exc
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(json.loads(df.to_json(orient="records")), indent=2))
+    elif out_path is not None:
+        df.to_csv(out_path, index=False)
+        console.print(f"[dim]{len(df)} rows written to {out_path}[/dim]")
+    else:
+        click.echo(df.to_csv(index=False), nl=False)
 
 
 @cli.command()

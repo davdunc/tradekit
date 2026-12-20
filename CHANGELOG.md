@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tradekit scan --near-high PCT`: every stock within PCT% of its 52-week high** (#69).
+  Instead of gappers, it lists stocks (funds excluded) closest to the high first, from one
+  Finviz Elite export. The export is filtered server-side to the narrowest Finviz band (0–3,
+  0–5 or 0–10%) and cut exactly to PCT locally. PCT must be in (0, 10].
+  - Floors: the screener's `min_price` and `min_avg_volume` (`--min-volume` overrides).
+    `--max-price` applies only when given, because the gap scan's default cap would drop
+    the large caps.
+  - `--min-gap` and `--min-rvol` are gap-scan options and are usage errors with `--near-high`.
+  - `--json` emits the contract in `docs/output-schema.md` ("52-week-high scan").
+  - Each row carries the 52-week high and low **prices** (`high_52w`, `low_52w`), derived
+    from the price and Finviz's distances (codes 57 and 58), beside `off_high_pct` and
+    `off_low_pct`. The terminal table shows them as "52W High" and "52W Low".
+  - It needs `FINVIZ_AUTH_TOKEN`. Without it the scan exits with an error rather than an
+    empty list.
+
+- **`tradekit finviz-export TICKER`: one ticker's Finviz Elite `/export/stock`** (#69).
+  Price history at any Finviz timeframe (`-p d|w|m|i1-i30|h|h2|h4`) and range
+  (`-r d1-max|ytd`), or `--view options|filings|short-interest|statements`. CSV on stdout,
+  `--out FILE`, or `--json` records; headers are Finviz's own. Also
+  `FinvizEliteProvider.get_stock_export()`.
+  - Finviz answers a bad request with other data instead of an error, so tradekit refuses a
+    ticker list (only the first would export), an unknown view, timeframe or range, and
+    `-p`/`-r` outside price history, before any request. A non-history view answered with
+    price history is reported as an error. See `docs/output-schema.md` ("Per-ticker Finviz
+    export").
+
+### Fixed
+
+- **The Finviz Elite column map had no high/low distance columns (#69).** Codes 55–58 are now
+  mapped as `high_50d`, `low_50d`, `high_52w` and `low_52w`, and verified against the live
+  export. Code 55 is the **50-day** high: a hand-added 55 shows the wrong distance with no
+  error, which is how this was found.
+
 ## [0.7.0] — 2026-11-30
 
 ### Added

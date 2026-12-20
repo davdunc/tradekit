@@ -71,6 +71,90 @@ def finviz_gainers(min_price: float, limit: int | None = 50) -> pd.DataFrame:
     return FinvizProvider().get_top_gainers(min_price=min_price)
 
 
+#: Finviz export header -> the near-high scan's output column (docs/output-schema.md).
+NEAR_HIGH_COLUMNS = {
+    "Ticker": "ticker",
+    "Company": "name",
+    "Sector": "sector",
+    "Industry": "industry",
+    "Price": "price",
+    "Change": "change_pct",
+    "52-Week High": "off_high_pct",
+    "52-Week Low": "off_low_pct",
+    "Market Cap": "market_cap_m",
+    "Average Volume": "avg_volume",
+    "Relative Volume": "rvol",
+}
+
+#: ``scan --near-high`` output order: each distance is followed by the price it is measured from.
+NEAR_HIGH_OUTPUT = [
+    "ticker",
+    "name",
+    "sector",
+    "industry",
+    "price",
+    "change_pct",
+    "off_high_pct",
+    "high_52w",
+    "off_low_pct",
+    "low_52w",
+    "market_cap_m",
+    "avg_volume",
+    "rvol",
+]
+
+
+def level_from_distance(price: pd.Series, distance_pct: pd.Series) -> pd.Series:
+    """The 52-week high or low price, from today's price and Finviz's percentage distance to it.
+
+    Finviz reports ``(price - level) / level * 100`` (``-0.49`` = 0.49% below the high; ``+35.2``
+    = 35.2% above the low), so ``level = price / (1 + distance / 100)``. Rounded to cents. A
+    missing price or distance gives NaN, never 0.
+    """
+    price = pd.to_numeric(price, errors="coerce")
+    distance = pd.to_numeric(distance_pct, errors="coerce")
+    return (price / (1 + distance / 100)).round(2)
+
+
+class NearHighUnavailable(RuntimeError):
+    """The 52-week-high scan needs Finviz Elite; without it there is no answer, not an empty one."""
+
+
+def scan_near_high(
+    within_pct: float,
+    *,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    min_avg_volume: float | None = None,
+    refresh: bool = False,
+) -> pd.DataFrame:
+    """Every stock within ``within_pct`` % of its 52-week high, closest first (#69).
+
+    One Finviz Elite export, filtered server-side to the narrowest band and cut exactly here.
+    ``avg_volume`` is in shares (the export's thousands, converted); ``market_cap_m`` stays in
+    millions; ``off_high_pct`` is <= 0, and 0 means at the high. ``high_52w`` and ``low_52w`` are
+    the prices themselves, derived from ``price`` and the two distances (``level_from_distance``).
+    """
+    from tradekit.data.finviz_elite import FinvizEliteConfig, FinvizEliteProvider, near_52w_high
+
+    cfg = FinvizEliteConfig.from_env()
+    if cfg is None:
+        raise NearHighUnavailable("the 52-week-high scan needs Finviz Elite: set FINVIZ_AUTH_TOKEN in the shared .env")
+    universe = FinvizEliteProvider(cfg).get_near_high_universe(within_pct, refresh=refresh)
+    df = near_52w_high(universe, within_pct, min_price=min_price, max_price=max_price, min_avg_volume=min_avg_volume)
+    df = df[[c for c in NEAR_HIGH_COLUMNS if c in df.columns]].rename(columns=NEAR_HIGH_COLUMNS)
+    for col in ("price", "change_pct", "off_high_pct", "off_low_pct", "rvol", "market_cap_m", "avg_volume"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col].astype(str).str.rstrip("%"), errors="coerce")
+    if "avg_volume" in df.columns:
+        df["avg_volume"] = (df["avg_volume"] * 1000).round().astype("Int64")
+    if "price" in df.columns:
+        for level, distance in (("high_52w", "off_high_pct"), ("low_52w", "off_low_pct")):
+            if distance in df.columns:
+                df[level] = level_from_distance(df["price"], df[distance])
+    return df[[c for c in NEAR_HIGH_OUTPUT if c in df.columns]].reset_index(drop=True)
+
+
 def scan_premarket(
     settings: Settings | None = None,
     preset: str = "premarket_gap",

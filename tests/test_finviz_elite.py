@@ -37,6 +37,11 @@ EXPECTED_HEADERS: dict[int, str] = {
     48: "Beta",
     49: "Average True Range",
     50: "Volatility (Week)",
+    # 55-58 verified 2026-12-10 (#69): distances from the 50-day and 52-week highs and lows.
+    55: "50-Day High",
+    56: "50-Day Low",
+    57: "52-Week High",
+    58: "52-Week Low",
     59: "Relative Strength Index (14)",
     60: "Change from Open",
     61: "Gap",
@@ -72,6 +77,10 @@ KEY_TO_HEADER: dict[str, str] = {
     "beta": "Beta",
     "atr": "Average True Range",
     "vol_week": "Volatility (Week)",
+    "high_50d": "50-Day High",
+    "low_50d": "50-Day Low",
+    "high_52w": "52-Week High",
+    "low_52w": "52-Week Low",
     "rsi": "Relative Strength Index (14)",
     "change_open": "Change from Open",
     "gap": "Gap",
@@ -106,6 +115,12 @@ def test_every_screener_col_is_covered_by_this_test():
         f"{sorted(unmapped)} added to SCREENER_COLS without a verified header. "
         "Probe it against the live export and add it to KEY_TO_HEADER."
     )
+
+
+def test_52_week_high_is_57_not_55():
+    """#69: 55 returns the 50-day high, so a guessed 55 shows the wrong distance with no error."""
+    assert FinvizEliteProvider.SCREENER_COLS["high_52w"] == 57
+    assert EXPECTED_HEADERS[55] == "50-Day High"
 
 
 def test_the_three_codes_from_issue_13():

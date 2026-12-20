@@ -162,6 +162,7 @@ JSON for data.
 | Group rotation        | `$XDG_DATA_HOME/tradekit/groups_<YYYY-MM-DD>.json`            | pretty JSON object |
 | Debate transcript     | `$XDG_DATA_HOME/tradekit/debates/<TICKER>_<TS>.json`          | pretty JSON object |
 | Weekly review         | `~/.claude/MEMORY/WORK/<YYYYMMDD>_weekly-review/REVIEW.md`    | markdown           |
+| 52-week-high scan     | stdout only (`tradekit scan --near-high PCT --json`)          | pretty JSON object |
 
 ---
 
@@ -331,3 +332,100 @@ Money fields are in the caller's currency units. Volatilities are annualized dec
 - `ex_dividend_date` null with `dividend_checked` true means the broker reports no scheduled
   dividend. `dividend_in_hold` is true when `as_of < ex_dividend_date <= hold_end`.
 - `dividend_owed` is set only when the ex-date is inside the hold and `shares` was given.
+
+## 52-week-high scan
+
+Every stock (funds excluded) within `within_pct` % of its 52-week high, closest to the high
+first. The data comes from one Finviz Elite export (#69).
+
+**Written by:** `tradekit scan --near-high PCT --json` (stdout only; never stored)
+
+```json
+{
+  "within_pct": 5.0,
+  "min_price": 2.0,
+  "max_price": null,
+  "min_avg_volume": 500000,
+  "count": 141,
+  "results": [
+    {
+      "ticker": "PTC",
+      "name": "PTC Inc",
+      "sector": "Technology",
+      "industry": "Software - Application",
+      "price": 196.18,
+      "change_pct": -0.34,
+      "off_high_pct": -0.49,
+      "high_52w": 197.15,
+      "off_low_pct": 38.2,
+      "low_52w": 141.95,
+      "market_cap_m": 21388.66,
+      "avg_volume": 1234000,
+      "rvol": 0.77
+    }
+  ],
+  "source": "finviz elite"
+}
+```
+
+- `off_high_pct` is the percentage distance from the 52-week high: always `<= 0`, and `0` means
+  at the high. `results` is sorted by it, highest first. Rows without a value are dropped,
+  never reported as 0.
+- `high_52w` and `low_52w` are the 52-week high and low **prices**, derived from `price` and the
+  two distances. Finviz reports `(price - level) / level * 100`, so
+  `level = price / (1 + distance / 100)`, rounded to cents. `off_low_pct` is the distance above the 52-week low
+  (`>= 0`). A missing distance gives `null` for its price, never 0.
+- `change_pct` is today's change in percent (`-0.34` = −0.34%), not a fraction.
+- `avg_volume` is in **shares**. The export reports thousands, and tradekit converts them.
+  `market_cap_m` stays in **millions**, as exported.
+- `min_price` and `min_avg_volume` are the floors applied. `min_avg_volume` is `--min-volume`
+  when given, otherwise the screener's `min_avg_volume`. `max_price` is null unless
+  `--max-price` was given.
+- `count` equals `len(results)`. An empty `results` means no stock qualified. A Finviz failure
+  or a missing `FINVIZ_AUTH_TOKEN` exits non-zero instead and emits no JSON.
+
+## Per-ticker Finviz export
+
+One ticker's Finviz Elite `/export/stock` CSV: price history at any timeframe and range, or the
+options chain, latest filings, short interest or financial statements (#69).
+
+**Written by:** `tradekit finviz-export TICKER` (stdout, or a CSV file with `--out`; never cached)
+**Python:** `FinvizEliteProvider.get_stock_export(ticker, view=, timeframe=, date_range=)`
+
+```bash
+tradekit finviz-export MSFT -p d -r ytd            # year-to-date daily bars, CSV on stdout
+tradekit finviz-export AAL -p i15 -r d5 --out aal.csv
+tradekit finviz-export AAL --view options --json   # options chain as JSON records
+```
+
+| `--view` | Finviz `ty` | `--timeframe` / `--range` |
+|---|---|---|
+| `history` (default) | omitted | allowed |
+| `options` | `oc` | refused |
+| `filings` | `lf` | refused |
+| `short-interest` | `si` | refused |
+| `statements` | `statements` | refused |
+
+- `--timeframe` / `-p` is Finviz's `p`: `d` (default), `w`, `m`, `i1`, `i2`, `i3`, `i5`, `i10`,
+  `i15`, `i30` (minutes), `h`, `h2`, `h4` (hours).
+- `--range` / `-r` is Finviz's `r`: `d1`, `d5`, `m1`, `m3`, `m6`, `ytd`, `y1`, `y2`, `y5`, `max`.
+  Without it Finviz returns all available history (daily and weekly about 10 years).
+- **Columns are Finviz's own headers**, passed through unchanged; this is not a tradekit schema.
+  `--json` is `df.to_json(orient="records")`: one object per CSV row.
+
+### What tradekit refuses, and why
+
+Finviz answers several bad requests with *other data* rather than an error, so each is refused
+before any request (exit 2, nothing fetched):
+
+- **A ticker list** (`MSFT,AAPL`): only the first symbol would be exported.
+- **An unknown view, timeframe or range**: an unknown `ty` returns price history and an
+  unknown `p` returns daily bars.
+- **`--timeframe` or `--range` with any view but `history`**: on the options chain, filings
+  and short-interest views an invalid `p` or `r` returns price history instead of the view.
+
+After the request, a non-history view that came back with Date/Open/High/Low/Close/Volume
+headers is reported as an error (exit 1), never printed as if it were that view. The statements
+sub-section parameters (`e`, `s`, `growth`) are not sent; a malformed one is an HTTP 400, which
+is also reported as an error. A missing `FINVIZ_AUTH_TOKEN` exits 1; a throttle exits 3, like
+every Finviz command.
