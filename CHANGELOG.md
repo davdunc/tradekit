@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It needs `FINVIZ_AUTH_TOKEN`. Without it the scan exits with an error rather than an
     empty list.
 
+- **`tradekit finviz-export TICKER`: one ticker's Finviz Elite `/export/stock`** (#69).
+  Price history at any Finviz timeframe (`-p d|w|m|i1-i30|h|h2|h4`) and range
+  (`-r d1-max|ytd`), or `--view options|filings|short-interest|statements`. CSV on stdout,
+  `--out FILE`, or `--json` records; headers are Finviz's own. Also
+  `FinvizEliteProvider.get_stock_export()`.
+  - Finviz answers a bad request with other data instead of an error, so tradekit refuses a
+    ticker list (only the first would export), an unknown view, timeframe or range, and
+    `-p`/`-r` outside price history, before any request. A non-history view answered with
+    price history is reported as an error. See `docs/output-schema.md` ("Per-ticker Finviz
+    export").
+
 ### Fixed
 
 - **The Finviz Elite column map had no high/low distance columns (#69).** Codes 55–58 are now

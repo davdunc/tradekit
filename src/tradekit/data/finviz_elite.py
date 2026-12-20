@@ -5,6 +5,8 @@ endpoints that the free-tier `finvizfinance` package can't reach:
 
 - `grp_export` — sector / industry / country group performance, weekly-friendly
 - `quote_export` — full daily history per ticker (better than yfinance for survivability)
+- `export/stock` — one ticker's price history (any timeframe and range), options chain, latest
+  filings, short interest or statements; see ``tradekit.data.finviz_stock_export``
 
 Endpoints return CSV. We parse to pandas and add typed accessors.
 
@@ -25,11 +27,13 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pandas as pd
 
 from tradekit._filelock import exclusive_lock
 from tradekit.data.finviz_http import finviz_get, redact
+from tradekit.data.finviz_stock_export import parse_stock_export, stock_export_params
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +183,31 @@ class FinvizEliteProvider:
         df.columns = [c.lower() for c in df.columns]
         df["date"] = pd.to_datetime(df["date"])
         return df.sort_values("date").reset_index(drop=True)
+
+    def get_stock_export(
+        self,
+        ticker: str,
+        view: str = "history",
+        timeframe: str | None = None,
+        date_range: str | None = None,
+    ) -> pd.DataFrame:
+        """One ticker's ``/export/stock`` CSV as a frame, headers exactly as Finviz sends them.
+
+        ``view`` is ``history`` (default), ``options``, ``filings``, ``short-interest`` or
+        ``statements``. ``timeframe`` (Finviz ``p``: ``d``, ``w``, ``m``, ``i1``-``i30``, ``h``,
+        ``h2``, ``h4``) and ``date_range`` (Finviz ``r``: ``d1``-``max``, ``ytd``) apply to price
+        history only.
+
+        Every value the endpoint would silently swap for other data is refused with
+        ``ValueError`` before the request; a non-history view answered with price history raises
+        ``StockExportFallback``. One request, not cached.
+        """
+        params = stock_export_params(ticker, view=view, timeframe=timeframe, date_range=date_range)
+        query = urlencode({**params, "auth": self.config.auth_token})
+        url = f"{self.config.base_elite}/export/stock?{query}"
+        logger.info("Finviz stock export: %s", redact(url))
+        r = finviz_get(url, expect_csv=True, timeout=self.config.timeout)
+        return parse_stock_export(r.text, view)
 
     # Finviz Elite screener-export column codes. 59-62 re-verified 2026-10-06 against live
     # export headers: the earlier table had rsi/change_open/gap shifted by one (60/61/62),

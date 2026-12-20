@@ -242,6 +242,80 @@ def _scan_near_high(
         console.print(f"\n[dim]Tickers: {', '.join(df['ticker'].tolist())}[/dim]")
 
 
+@cli.command("finviz-export")
+@click.argument("ticker")
+@click.option(
+    "--view",
+    type=click.Choice(["history", "options", "filings", "short-interest", "statements"]),
+    default="history",
+    show_default=True,
+    help="What to export: price history, options chain, latest filings, short interest or statements.",
+)
+@click.option(
+    "--timeframe",
+    "-p",
+    type=click.Choice(["d", "w", "m", "i1", "i2", "i3", "i5", "i10", "i15", "i30", "h", "h2", "h4"]),
+    default=None,
+    help="Price-history bars: d, w, m, i1-i30 minutes, h/h2/h4 hours. Default: Finviz's daily.",
+)
+@click.option(
+    "--range",
+    "-r",
+    "date_range",
+    type=click.Choice(["d1", "d5", "m1", "m3", "m6", "ytd", "y1", "y2", "y5", "max"]),
+    default=None,
+    help="Price-history window, e.g. ytd or y1. Default: all available history.",
+)
+@click.option(
+    "--out", "out_path", type=click.Path(dir_okay=False, path_type=Path), default=None, help="Write CSV here."
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit JSON records instead of CSV.")
+def finviz_export(
+    ticker: str, view: str, timeframe: str | None, date_range: str | None, out_path: Path | None, as_json: bool
+):
+    """One ticker's Finviz Elite export (/export/stock): history, options, filings, short interest, statements.
+
+    CSV on stdout by default (--out writes a file, --json emits records). Headers are Finviz's own.
+
+    Finviz quietly swaps a bad request for other data (an unknown view or timeframe returns
+    price history or daily bars), so tradekit refuses those before asking: one ticker only,
+    and --timeframe / --range with the history view only. Needs FINVIZ_AUTH_TOKEN.
+    """
+    import json
+
+    import requests
+
+    from tradekit.data.finviz_elite import FinvizEliteConfig, FinvizEliteProvider
+    from tradekit.data.finviz_stock_export import StockExportFallback, stock_export_params
+
+    try:
+        stock_export_params(ticker, view=view, timeframe=timeframe, date_range=date_range)
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+    if as_json and out_path is not None:
+        raise click.UsageError("--out writes CSV; use --json without --out and redirect stdout")
+    cfg = FinvizEliteConfig.from_env()
+    if cfg is None:
+        raise click.ClickException("finviz-export needs Finviz Elite: set FINVIZ_AUTH_TOKEN in the shared .env")
+    try:
+        df = FinvizEliteProvider(cfg).get_stock_export(ticker, view=view, timeframe=timeframe, date_range=date_range)
+    except StockExportFallback as exc:
+        raise click.ClickException(str(exc)) from exc
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "error"
+        raise click.ClickException(f"Finviz refused the {view} export for {ticker.upper()} (HTTP {status})") from exc
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(json.loads(df.to_json(orient="records")), indent=2))
+    elif out_path is not None:
+        df.to_csv(out_path, index=False)
+        console.print(f"[dim]{len(df)} rows written to {out_path}[/dim]")
+    else:
+        click.echo(df.to_csv(index=False), nl=False)
+
+
 @cli.command()
 @click.argument("tickers", nargs=-1, required=True)
 @click.option("--at", "at_time", default=None, help="Cutoff time HH:MM ET (default: now).")

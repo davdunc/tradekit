@@ -19,6 +19,8 @@ or as the data engine for a [LifeOS][lifeos] pack (formerly Personal AI Infrastr
 - **Pre-market scanner** — top gap movers with volume, float, and catalyst enrichment
 - **52-week-high scan** — `tradekit scan --near-high 5` lists every stock within 5% of its
   52-week high, closest first, from one Finviz Elite export
+- **Per-ticker Finviz export** — `tradekit finviz-export MSFT -p d -r ytd` for price history
+  at any timeframe, or `--view options|filings|short-interest|statements`
 - **Technical analysis** — indicators, patterns, volume profile, scoring (0-100)
 - **Support/resistance** — multi-timeframe level detection with strength ranking
 - **Multiple data sources** — Yahoo (default), Massive.com, or S3-hosted flat files
@@ -202,6 +204,10 @@ tradekit watchlist default
 # Every stock within 5% of its 52-week high (Finviz Elite); --json for scripts
 tradekit scan --near-high 5
 tradekit scan --near-high 3 --min-volume 1000000 --json
+
+# One ticker's Finviz Elite export: YTD daily bars as CSV, or the options chain as JSON
+tradekit finviz-export MSFT -p d -r ytd
+tradekit finviz-export AAL --view options --json
 
 # Today's game plan in Discipline Workshop post format
 tradekit cards gameplan --format dw

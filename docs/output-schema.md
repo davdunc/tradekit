@@ -376,3 +376,49 @@ first. The data comes from one Finviz Elite export (#69).
   `--max-price` was given.
 - `count` equals `len(results)`. An empty `results` means no stock qualified. A Finviz failure
   or a missing `FINVIZ_AUTH_TOKEN` exits non-zero instead and emits no JSON.
+
+## Per-ticker Finviz export
+
+One ticker's Finviz Elite `/export/stock` CSV: price history at any timeframe and range, or the
+options chain, latest filings, short interest or financial statements (#69).
+
+**Written by:** `tradekit finviz-export TICKER` (stdout, or a CSV file with `--out`; never cached)
+**Python:** `FinvizEliteProvider.get_stock_export(ticker, view=, timeframe=, date_range=)`
+
+```bash
+tradekit finviz-export MSFT -p d -r ytd            # year-to-date daily bars, CSV on stdout
+tradekit finviz-export AAL -p i15 -r d5 --out aal.csv
+tradekit finviz-export AAL --view options --json   # options chain as JSON records
+```
+
+| `--view` | Finviz `ty` | `--timeframe` / `--range` |
+|---|---|---|
+| `history` (default) | omitted | allowed |
+| `options` | `oc` | refused |
+| `filings` | `lf` | refused |
+| `short-interest` | `si` | refused |
+| `statements` | `statements` | refused |
+
+- `--timeframe` / `-p` is Finviz's `p`: `d` (default), `w`, `m`, `i1`, `i2`, `i3`, `i5`, `i10`,
+  `i15`, `i30` (minutes), `h`, `h2`, `h4` (hours).
+- `--range` / `-r` is Finviz's `r`: `d1`, `d5`, `m1`, `m3`, `m6`, `ytd`, `y1`, `y2`, `y5`, `max`.
+  Without it Finviz returns all available history (daily and weekly about 10 years).
+- **Columns are Finviz's own headers**, passed through unchanged; this is not a tradekit schema.
+  `--json` is `df.to_json(orient="records")`: one object per CSV row.
+
+### What tradekit refuses, and why
+
+Finviz answers several bad requests with *other data* rather than an error, so each is refused
+before any request (exit 2, nothing fetched):
+
+- **A ticker list** (`MSFT,AAPL`): only the first symbol would be exported.
+- **An unknown view, timeframe or range**: an unknown `ty` returns price history and an
+  unknown `p` returns daily bars.
+- **`--timeframe` or `--range` with any view but `history`**: on the options chain, filings
+  and short-interest views an invalid `p` or `r` returns price history instead of the view.
+
+After the request, a non-history view that came back with Date/Open/High/Low/Close/Volume
+headers is reported as an error (exit 1), never printed as if it were that view. The statements
+sub-section parameters (`e`, `s`, `growth`) are not sent; a malformed one is an HTTP 400, which
+is also reported as an error. A missing `FINVIZ_AUTH_TOKEN` exits 1; a throttle exits 3, like
+every Finviz command.
