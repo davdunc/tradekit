@@ -29,6 +29,8 @@ VARS = [
     "BACKTEST_SECRET_KEY",
     "MASSIVE_S3_ACCESS_KEY",
     "MASSIVE_S3_SECRET_KEY",
+    "BACKTEST_ENDPOINT",
+    "MASSIVE_S3_ENDPOINT",
 ]
 
 
@@ -170,3 +172,62 @@ def test_the_checker_catches_hosts_names_and_f_strings(tmp_path):
     assert any("api.massive.com" in f for f in found)
     assert any("POLYGON_API_KEY" in f for f in found)
     assert any("BACKTEST_ACCESS_KEY" in f for f in found)
+
+
+# ----- the S3 endpoint and the [WARN] notice -----
+
+
+def test_old_endpoint_name_overrides_the_default_and_warns(env_files):
+    """A default must not hide a deprecated name: MASSIVE_S3_ENDPOINT was silently ignored before."""
+    env_files(shared_lines=["MASSIVE_S3_ENDPOINT=https://old.example"])
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://old.example"
+    assert warned == ["MASSIVE_S3_ENDPOINT is deprecated: rename it to BACKTEST_ENDPOINT in .env"]
+
+
+def test_new_endpoint_name_beats_the_old_one(env_files):
+    env_files(shared_lines=["BACKTEST_ENDPOINT=https://new.example", "MASSIVE_S3_ENDPOINT=https://old.example"])
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://new.example" and warned == []
+
+
+def test_neither_endpoint_name_keeps_the_default(env_files):
+    data, warned = settings()
+    assert data.backtest_endpoint == "https://files.massive.com" and warned == []
+
+
+def test_old_names_run_and_log_at_warn_level(env_files, capfd):
+    """The old names keep working; the notice is a [WARN] line on stderr, not a bare message."""
+    env_files(shared_lines=["MASSIVE_S3_ACCESS_KEY=ak", "MASSIVE_S3_SECRET_KEY=sk"])
+    data, _ = settings()
+    assert (data.backtest_access_key, data.backtest_secret_key) == ("ak", "sk")
+    err = [line for line in capfd.readouterr().err.splitlines() if line.strip()]
+    # Exactly these two lines: a missing one (warn-once state leaking in from another test) or an
+    # extra one (a spurious notice) both fail here, where a membership check would pass.
+    assert sorted(err) == [
+        "[WARN] MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env",
+        "[WARN] MASSIVE_S3_SECRET_KEY is deprecated: rename it to BACKTEST_SECRET_KEY in .env",
+    ]
+
+
+def test_each_test_starts_with_no_aliases_warned(env_files):
+    """The fixture's isolation, asserted: warn-once state from an earlier test can't hide a notice."""
+    assert config._warned_aliases == set()
+
+
+def test_a_blank_canonical_line_does_not_hide_the_old_name(env_files):
+    """``.env.example`` ships ``BACKTEST_ACCESS_KEY=``: blank is not a value, so the old key still applies."""
+    env_files(project_lines=["BACKTEST_ACCESS_KEY="], shared_lines=["MASSIVE_S3_ACCESS_KEY=ak"])
+    data, warned = settings()
+    assert data.backtest_access_key == "ak"
+    assert warned == ["MASSIVE_S3_ACCESS_KEY is deprecated: rename it to BACKTEST_ACCESS_KEY in .env"]
+
+
+def test_an_explicit_falsy_canonical_value_beats_the_old_name(env_files, monkeypatch):
+    """Amazon Q on #71: truthiness let a deprecated name override an explicit canonical ``0``."""
+    monkeypatch.setitem(config.ENV_ALIASES, "das_port", ("OLD_DAS_PORT",))
+    monkeypatch.delenv("DAS_PORT", raising=False)
+    monkeypatch.delenv("OLD_DAS_PORT", raising=False)
+    env_files(shared_lines=["DAS_PORT=0", "OLD_DAS_PORT=9910"])
+    data, warned = settings()
+    assert data.das_port == 0 and warned == []
