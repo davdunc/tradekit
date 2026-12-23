@@ -3277,7 +3277,7 @@ def depth_record(
         from tradekit.depth.sources.das import missing_settings as das_missing
 
         d = get_settings().data
-        missing = das_missing(d.das_host, d.das_port, d.das_user, d.das_password, d.das_account)
+        missing = das_missing(d.das_host, d.das_port, d.das_user, d.das_password, d.das_account_sim)
         if missing:
             message = f"DAS source needs {', '.join(missing)} (set on the DAS machine; the host is 127.0.0.1)"
             if source == "das":  # the only source: recording would capture nothing
@@ -3365,7 +3365,7 @@ def depth_das_probe(symbols: tuple[str, ...], kinds: str, seconds: float, out: P
         "das_port": data.das_port,
         "das_user": data.das_user,
         "das_password": data.das_password,
-        "das_account": data.das_account,
+        "das_account_sim": data.das_account_sim,
     }
     missing = [env_var(name) for name, value in needed.items() if not value]
     if missing:
@@ -3380,10 +3380,10 @@ def depth_das_probe(symbols: tuple[str, ...], kinds: str, seconds: float, out: P
         conn = await das_cmd.WatchConnection.open(data.das_host, data.das_port)
         return await das_cmd.probe(
             conn,
-            login=das_cmd.login_line(data.das_user, data.das_password, data.das_account),
+            login=das_cmd.login_line(data.das_user, data.das_password, data.das_account_sim),
             password=data.das_password,
             user=data.das_user,
-            account=data.das_account,
+            account=data.das_account_sim,
             symbols=symbols,
             kinds=kind_list,
             capture=capture,

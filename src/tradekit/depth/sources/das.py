@@ -122,7 +122,7 @@ def missing_settings(host, port, user, password, account) -> list[str]:
         "das_port": port,
         "das_user": user,
         "das_password": password,
-        "das_account": account,
+        "das_account_sim": account,
     }
     return [env_var(name) for name, value in values.items() if not value]
 
