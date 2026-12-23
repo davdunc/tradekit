@@ -198,7 +198,7 @@ def test_source_refuses_a_failed_login():
 def test_unconfigured_source_names_every_setting():
     with pytest.raises(PermanentlyUnavailable) as err:
         asyncio.run(DASSource("", None, "", "", "").connect())
-    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT"):
+    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT_SIM"):
         assert name in str(err.value)
 
 
@@ -211,7 +211,7 @@ def test_factory_passes_the_das_settings(monkeypatch):
         das_port=9910,
         das_user="u",
         das_password="p",
-        das_account="a",
+        das_account_sim="a",
         ibkr_host="",
         ibkr_port=None,
         ibkr_client_id=17,
@@ -235,7 +235,7 @@ def test_cli_das_only_without_settings_is_a_usage_error(monkeypatch, tmp_path):
         das_port=None,
         das_user="",
         das_password="",
-        das_account="",
+        das_account_sim="",
         ibkr_host="",
         ibkr_port=None,
         ibkr_client_id=17,

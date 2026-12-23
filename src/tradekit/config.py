@@ -137,6 +137,9 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "massive_api_key": ("POLYGON_API_KEY",),  # Polygon is Massive's old name
     "backtest_access_key": ("MASSIVE_S3_ACCESS_KEY",),
     "backtest_secret_key": ("MASSIVE_S3_SECRET_KEY",),
+    # A bare DAS_ACCOUNT is ambiguous (SIM or LIVE, and last-wins when a .env sets it twice);
+    # DAS_ACCOUNT_SIM is the name falcon_accounts.das_account() and the other Falcon tools read.
+    "das_account_sim": ("DAS_ACCOUNT",),
 }
 
 _warned_aliases: set[str] = set()
@@ -207,7 +210,7 @@ class DataSettings(BaseSettings):
     das_port: int | None = None
     das_user: str = ""
     das_password: str = ""
-    das_account: str = ""
+    das_account_sim: str = ""
 
     @field_validator("ibkr_port", "das_port", mode="before")
     @classmethod

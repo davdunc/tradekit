@@ -193,12 +193,14 @@ def test_cli_names_every_missing_setting(monkeypatch):
     from tradekit.config import DataSettings
 
     monkeypatch.setitem(DataSettings.model_config, "env_file", [])
-    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT"):
+    # ENV_ALIASES reads the real .env files itself; a deprecated DAS_ACCOUNT there must not fill the field.
+    monkeypatch.setattr("tradekit.config.env_value", lambda name: "")
+    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT_SIM"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(cli_mod, "get_settings", lambda: __import__("tradekit.config").config.Settings())
     result = CliRunner().invoke(cli_mod.cli, ["depth", "das-probe", "AAPL"])
     assert result.exit_code == 2
-    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT"):
+    for name in ("DAS_HOST", "DAS_PORT", "DAS_USER", "DAS_PASSWORD", "DAS_ACCOUNT_SIM"):
         assert name in result.output
     assert "127.0.0.1" in result.output
 
